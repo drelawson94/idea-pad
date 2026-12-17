@@ -59,6 +59,7 @@ button:disabled{opacity:.35}
 #nickPanel{z-index:11}
 .addp{justify-self:start;min-height:36px;padding:0 4px;color:var(--moon);font-size:14px;font-weight:600}
 label{display:grid;gap:4px;color:var(--dim);font-size:13px}
+input[type=search]{-webkit-appearance:none;appearance:none;width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card);border:0;border-radius:12px;padding:10px 12px}
 input[type=text]{width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .slide{grid-template-columns:6.5em 1fr;align-items:center}
 input[type=range]{width:100%;accent-color:var(--moon);height:30px}
@@ -124,7 +125,9 @@ li .t1{font-weight:600;font-size:15px}
  <section class="panel" id="notesPanel" role="dialog" aria-modal="true" aria-labelledby="notesTitle" hidden>
  <div class="sheet">
   <div class="shead"><h2 id="notesTitle">Notes</h2><div class="heads"><button class="done" id="newNote">New</button><button class="done" id="notesDone">Done</button></div></div>
+  <input type="search" id="noteSearch" placeholder="Search a producer, beat or lyric" aria-label="Search notes" autocomplete="off" enterkeyhint="search">
   <ul class="notes" id="noteList"></ul>
+  <p class="empty" id="noMatch" hidden>No notes match that.</p>
  </div>
  </section>
 
@@ -608,7 +611,12 @@ async function openNote(n) {
   showPanel(false); showNotes(false);
   paintBeat(); renderTakes();
 }
-function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) renderNotes(); }
+function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) { $('noteSearch').value = ''; renderNotes(); } }
+$('noteSearch').addEventListener('input', () => renderNotes());
+/* who is on a beat, each with every name they go by. Featured artists can join this list later. */
+function credits(b) {
+  return prods(b).filter(Boolean).map(v => { const p = findProd(v); return { role: 'prod', name: p ? p.name : v, all: p ? namesOf(p) : [v] }; });
+}
 $('menuBtn').addEventListener('click', async () => { if (S.recording) return; stopTake(); await saveLyrics(); showNotes(true); });
 $('notesDone').addEventListener('click', () => showNotes(false));
 $('newNote').addEventListener('click', async () => {
@@ -622,12 +630,20 @@ function when(t) {
 async function renderNotes() {
   const [notes, beats] = await Promise.all([all('notes'), all('beats')]);
   const names = {}; for (const b of beats || []) names[b.id] = b.name;
-  const list = (notes || []).sort((a, b) => b.updated - a.updated);
-  $('noteList').innerHTML = list.map(n => {
+  const byId = {}; for (const b of beats || []) byId[b.id] = b;
+  const raw = $('noteSearch').value.trim(), q = norm(raw), low = raw.toLowerCase();
+  let list = (notes || []).sort((a, b) => b.updated - a.updated).map(n => {
+    const who = credits(byId[n.beatId]);
+    const hit = q && who.filter(c => c.all.some(x => norm(x).startsWith(q)));
+    return { n, who, hit };
+  });
+  if (q) list = list.filter(({ n, hit }) => hit.length || (n.lyrics || '').toLowerCase().includes(low) || (names[n.beatId] || '').toLowerCase().includes(low));
+  $('noMatch').hidden = !q || list.length > 0;
+  $('noteList').innerHTML = list.map(({ n, who, hit }) => {
     const line = (n.lyrics || '').split('\n').map(x => x.trim()).find(Boolean);
     const bn = n.beatId && names[n.beatId];
     const tk = S.takes.filter(t => t.noteId === n.id).length;
-    const meta = [when(n.updated), bn || 'No beat', tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
+    const meta = [when(n.updated), bn || 'No beat', hit && hit.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
     return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
       <button class="del" data-a="del">Delete</button></li>`;
   }).join('');
