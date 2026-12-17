@@ -158,10 +158,10 @@ li .t1{font-weight:600;font-size:15px}
   <div class="filt">
    <div class="seg" role="group" aria-label="Sort notes"><button data-s="date" aria-pressed="true">Date</button><button data-s="bpm" aria-pressed="false">BPM</button></div>
    <button class="fbtn" id="prodBtn" aria-expanded="false" aria-controls="prodBox">Producers</button>
-   <button class="fbtn icon" id="searchBtn" aria-label="Search lyrics" aria-expanded="false" aria-controls="lyrSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
+   <button class="fbtn icon" id="searchBtn" aria-label="Search notes" aria-expanded="false" aria-controls="lyrSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
   </div>
   <div class="pbox" id="prodBox" hidden></div>
-  <input type="search" id="lyrSearch" placeholder="Search your lyrics" aria-label="Search your lyrics" autocomplete="off" enterkeyhint="search" hidden>
+  <input type="search" id="lyrSearch" placeholder="Lyrics, producer, BPM, key, beat" aria-label="Search notes" autocomplete="off" enterkeyhint="search" hidden>
   <ul class="notes" id="noteList"></ul>
   <p class="empty" id="noMatch" hidden>No notes match.</p>
  </div>
@@ -736,6 +736,23 @@ function when(t) {
   const d = new Date(t), now = new Date();
   return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+function hits(x, look) {
+  const lyr = (x.n.lyrics || '').toLowerCase();
+  if (lyr.includes(look)) return true;
+  const txt = [lyr, ...x.bs.map(b => b.name.toLowerCase())].join('\n');
+  const nm = [...x.bs.map(b => norm(b.name)), ...x.who.flatMap(c => c.all.map(norm))];
+  const kn = v => String(v).toLowerCase().replace(/[^a-z0-9#]/g, '');
+  const keys = x.bs.map(b => kn(b.key || '')).filter(Boolean);
+  const bpms = x.bs.map(b => String(b.bpm || '').trim()).filter(Boolean);
+  return look.replace(/\bbpm\b/g, ' ').split(/\s+/).filter(Boolean).every(w => {
+    const q = norm(w);
+    if (txt.includes(w)) return true;
+    if (w.includes('#')) return keys.some(v => v.startsWith(kn(w)));
+    if (!q) return false;
+    if (/^\d+$/.test(q) && bpms.some(v => v.startsWith(q))) return true;
+    return nm.some(v => v.includes(q)) || keys.some(v => v.startsWith(q));
+  }) || keys.some(v => v.startsWith(kn(look)));
+}
 async function renderNotes() {
   const [notes, beats] = await Promise.all([all('notes'), all('beats')]);
   const names = {}; for (const b of beats || []) names[b.id] = b.name;
@@ -744,7 +761,7 @@ async function renderNotes() {
     const bs = beatsOf(n).map(id => byId[id]).filter(Boolean), who = [];
     for (const b of bs) for (const c of credits(b)) if (!who.some(w => w.name === c.name)) who.push(c);
     const first = byId[n.beatId] || bs[0];
-    return { n, who, bn: bs.map(b => b.name).join(' + '), bpm: parseFloat(first && first.bpm) };
+    return { n, who, bs, bn: bs.map(b => b.name).join(' + '), bpm: parseFloat(first && first.bpm) };
   });
   /* producer checkboxes: everyone credited on a beat that has a note. Ticking several shows beats that have all of them. */
   const seen = new Map();
@@ -758,7 +775,8 @@ async function renderNotes() {
   const only = picked.length > 0;
   if (only) list = list.filter(x => picked.every(v => x.who.some(c => c.name === v)));
   const look = $('lyrSearch').hidden ? '' : $('lyrSearch').value.trim().toLowerCase();
-  if (look) list = list.filter(x => (x.n.lyrics || '').toLowerCase().includes(look));
+  /* search everything: lyrics, beat names, producers and their nicknames, BPM, key. Every word typed has to match something. */
+  if (look) list = list.filter(x => hits(x, look));
   list.sort(sortBy === 'bpm'
     ? (a, b) => (isNaN(a.bpm) - isNaN(b.bpm)) || (a.bpm - b.bpm) || (b.n.updated - a.n.updated)
     : (a, b) => b.n.updated - a.n.updated);
