@@ -1,4 +1,4 @@
-# Idea pad
+# Mumbles
 
 A one-screen phone app for music ideas: add a beat, hit the big circle to record over it, and play takes back with the beat underneath.
 
