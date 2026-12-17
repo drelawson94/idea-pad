@@ -52,6 +52,11 @@ button:disabled{opacity:.35}
 .prods{display:grid;gap:6px}
 .prod{display:flex;gap:6px;align-items:center}
 .prod button{flex:none;width:40px;height:40px;border-radius:10px;color:var(--dim);font-size:20px}
+.prow{display:flex;justify-content:space-between;gap:8px}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.sugg button{min-height:36px;padding:0 14px;border-radius:18px;background:var(--line);font-size:14px;font-weight:600}
+.sugg button small{color:var(--dim);font-weight:400;margin-left:6px}
+#nickPanel{z-index:11}
 .addp{justify-self:start;min-height:36px;padding:0 4px;color:var(--moon);font-size:14px;font-weight:600}
 label{display:grid;gap:4px;color:var(--dim);font-size:13px}
 input[type=text]{width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
@@ -130,7 +135,7 @@ li .t1{font-weight:600;font-size:15px}
   <div class="prods">
    <div class="small">Producers</div>
    <div class="prods" id="prodList"></div>
-   <button class="addp" id="addProd">+ Add producer</button>
+   <div class="prow"><button class="addp" id="addProd">+ Add producer</button><button class="addp" id="nickBtn">Nicknames</button></div>
   </div>
   <div class="fields">
    <label>BPM<input type="text" id="fBpm" inputmode="numeric" autocomplete="off"></label>
@@ -146,6 +151,15 @@ li .t1{font-weight:600;font-size:15px}
   <label class="slide">Voice timing<input type="range" id="nudge" min="-300" max="300" step="10" value="0"></label>
   <div class="small">If your voice plays back behind the beat (common with AirPods), slide timing left. <span id="nudgeVal">0 ms</span></div>
   </div>
+ </div>
+ </section>
+
+ <section class="panel" id="nickPanel" role="dialog" aria-modal="true" aria-labelledby="nickTitle" hidden>
+ <div class="sheet">
+  <div class="shead"><h2 id="nickTitle">Producer nicknames</h2><button class="done" id="nickDone">Done</button></div>
+  <div class="small">Put the other names you use for a producer, split with commas. Typing any of them, in any case, suggests the main name.</div>
+  <div class="prods" id="nickList"></div>
+  <button class="addp" id="nickAdd">+ Add a producer</button>
  </div>
  </section>
 
@@ -305,7 +319,7 @@ async function setNoteBeat(id) {
 }
 $('moreBtn').addEventListener('click', () => showPanel($('beatPanel').hidden));
 $('doneBtn').addEventListener('click', () => { document.activeElement && document.activeElement.blur(); showPanel(false); });
-addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('beatPanel').hidden) showPanel(false); else if (!$('notesPanel').hidden) showNotes(false); });
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('nickPanel').hidden) $('nickPanel').hidden = true; else if (!$('beatPanel').hidden) showPanel(false); else if (!$('notesPanel').hidden) showNotes(false); });
 async function renderBeats() {
   const list = ((await all('beats')) || []).sort((a, b) => b.added - a.added);
   $('beatList').innerHTML = list.map(b => `<button data-id="${esc(b.id)}" class="${S.beat && S.beat.id === b.id ? 'cur' : ''}">${esc(b.name)}</button>`).join('');
@@ -339,8 +353,81 @@ function renderProds() {
   $('prodList').innerHTML = rows.map((v, i) => `<div class="prod"><input type="text" data-i="${i}" value="${esc(v)}" aria-label="Producer ${i + 1}" autocomplete="off" placeholder="Producer name">${rows.length > 1 ? `<button data-x="${i}" aria-label="Remove producer ${i + 1}">&times;</button>` : ''}</div>`).join('');
 }
 function setProds(list) { if (!S.beat) return; S.beat.producers = list; delete S.beat.producer; put('beats', S.beat); paintBeat(); }
-$('prodList').addEventListener('input', e => { const i = +e.target.dataset.i; if (isNaN(i)) return; const l = prods(S.beat).slice(); while (l.length <= i) l.push(''); l[i] = e.target.value.trim(); setProds(l); });
-$('prodList').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const l = prods(S.beat).slice(); l.splice(+b.dataset.x, 1); setProds(l); renderProds(); });
+function setProd(i, v) { const l = prods(S.beat).slice(); while (l.length <= i) l.push(''); l[i] = v; setProds(l); }
+$('prodList').addEventListener('input', e => { const i = +e.target.dataset.i; if (isNaN(i)) return; setProd(i, e.target.value.trim()); suggest(e.target); });
+$('prodList').addEventListener('focusin', e => { if (e.target.dataset.i !== undefined) suggest(e.target); });
+$('prodList').addEventListener('focusout', e => {
+  const inp = e.target, i = +inp.dataset.i; if (isNaN(i)) return;
+  /* wait a moment so a tap on a suggestion lands first */
+  setTimeout(() => {
+    if (document.activeElement === inp) return;
+    const g = $('prodList').querySelector('.sugg'); if (g && g.dataset.i == i) g.remove();
+    const v = inp.value.trim(); if (!v || !S.beat) return;
+    const p = findProd(v);
+    if (p) { if (p.name !== v) { inp.value = p.name; setProd(i, p.name); } }
+    else { PB.push({ name: v, aka: [] }); saveBook(); }
+  }, 300);
+});
+
+/* ---------- producer book: one main name, any number of nicknames ---------- */
+let PB = [];
+const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+const namesOf = p => [p.name, ...(p.aka || [])];
+const findProd = v => { const n = norm(v); return n ? PB.find(p => namesOf(p).some(x => norm(x) === n)) : null; };
+const saveBook = () => put('kv', PB, 'producers');
+function suggest(inp) {
+  const row = inp.closest('.prod'); let g = $('prodList').querySelector('.sugg');
+  const q = norm(inp.value), me = +inp.dataset.i;
+  const have = prods(S.beat).filter((v, j) => j !== me).map(norm);
+  const hits = q ? PB.filter(p => namesOf(p).some(x => norm(x).startsWith(q)) && p.name !== inp.value.trim() && !have.includes(norm(p.name)))
+    .sort((a, b) => (norm(b.name).startsWith(q) - norm(a.name).startsWith(q))).slice(0, 4) : [];
+  if (!hits.length) { if (g) g.remove(); return; }
+  if (!g) { g = document.createElement('div'); g.className = 'sugg'; }
+  if (g.previousElementSibling !== row) row.after(g);
+  g.dataset.i = inp.dataset.i;
+  g.innerHTML = hits.map(p => { const k = PB.indexOf(p); const a = (p.aka || []).find(x => norm(x).startsWith(q) && !norm(p.name).startsWith(q)); return `<button type="button" data-k="${k}">${esc(p.name)}${a ? `<small>${esc(a)}</small>` : ''}</button>`; }).join('');
+}
+$('prodList').addEventListener('pointerdown', e => { if (e.target.closest('.sugg button')) e.preventDefault(); });
+$('prodList').addEventListener('click', e => {
+  const c = e.target.closest('.sugg button'); if (!c) return;
+  e.stopPropagation();
+  const g = c.closest('.sugg'), i = +g.dataset.i, p = PB[+c.dataset.k]; if (!p) return;
+  const inp = $('prodList').querySelector(`input[data-i="${i}"]`); if (inp) inp.value = p.name;
+  setProd(i, p.name); g.remove();
+}, true);
+
+/* nicknames page */
+function renderNicks() {
+  $('nickList').innerHTML = PB.map((p, k) => `<div class="group" data-k="${k}"><label>Main name<input type="text" data-f="name" value="${esc(p.name)}" autocomplete="off"></label><label>Also called<input type="text" data-f="aka" value="${esc((p.aka || []).join(', '))}" autocomplete="off" placeholder="woyne, 2fo, 2"></label><button class="addp" data-rm="${k}" style="color:var(--dim)">Remove from this list</button></div>`).join('') || '<div class="small">No producers yet. Add one here or type one on a beat.</div>';
+}
+function readNicks() {
+  const out = [];
+  for (const g of $('nickList').querySelectorAll('.group')) {
+    const old = PB[+g.dataset.k] || { name: '', aka: [] };
+    const name = g.querySelector('[data-f=name]').value.trim();
+    let aka = g.querySelector('[data-f=aka]').value.split(',').map(x => x.trim()).filter(Boolean);
+    if (!name) continue;
+    if (old.name && norm(old.name) !== norm(name)) aka.push(old.name);
+    const seen = new Set([norm(name)]); aka = aka.filter(x => { const n = norm(x); if (!n || seen.has(n)) return false; seen.add(n); return true; });
+    out.push({ name, aka });
+  }
+  return out;
+}
+$('nickBtn').addEventListener('click', () => { renderNicks(); $('nickPanel').hidden = false; });
+$('nickAdd').addEventListener('click', () => { PB = readNicks(); PB.push({ name: '', aka: [] }); renderNicks(); const ins = $('nickList').querySelectorAll('[data-f=name]'); ins[ins.length - 1].focus(); });
+$('nickList').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; b.closest('.group').remove(); });
+$('nickDone').addEventListener('click', async () => {
+  document.activeElement && document.activeElement.blur();
+  PB = readNicks(); await saveBook();
+  /* put every beat's producers under their main name, so one producer never splits into spellings */
+  for (const b of (await all('beats')) || []) {
+    const before = prods(b), seen = new Set(), after = [];
+    for (const v of before) { const p = findProd(v); const nm = p ? p.name : v; if (nm && !seen.has(norm(nm))) { seen.add(norm(nm)); after.push(nm); } }
+    if (after.join('\n') !== before.join('\n')) { b.producers = after; delete b.producer; await put('beats', b); if (S.beat && S.beat.id === b.id) S.beat = b; }
+  }
+  $('nickPanel').hidden = true; fillFields(); paintBeat();
+});
+$('prodList').addEventListener('click', e => { const b = e.target.closest('button[data-x]'); if (!b) return; const l = prods(S.beat).slice(); l.splice(+b.dataset.x, 1); setProds(l); renderProds(); });
 $('addProd').addEventListener('click', () => { if (!S.beat) return; const l = prods(S.beat).slice(); if (!l.length) l.push(''); l.push(''); setProds(l); renderProds(); const ins = $('prodList').querySelectorAll('input'); ins[ins.length - 1].focus(); });
 function fillFields() { renderProds(); $('fBpm').value = S.beat ? S.beat.bpm : ''; $('fKey').value = S.beat ? S.beat.key : ''; }
 for (const [id, k] of [['fBpm','bpm'],['fKey','key']]) {
@@ -591,7 +678,19 @@ async function migrate(takes) {
   if (nudge != null) { $('nudge').value = nudge; $('nudgeVal').textContent = nudge + ' ms'; }
   S.takes = takes || [];
   await migrate(S.takes);
-  S.beatCount = ((await all('beats')) || []).length;
+  const beats = (await all('beats')) || []; S.beatCount = beats.length;
+  PB = (await get('kv', 'producers')) || [];
+  let grew = false;
+  for (const b of beats) for (const v of prods(b)) if (v && !findProd(v)) { PB.push({ name: v, aka: [] }); grew = true; }
+  /* the nicknames Dre gave for his twin's producer name, added once */
+  if (!(await get('kv', 'pbSeed'))) {
+    const nick = ['2forwoyne', 'woyne', '2fo', '2'];
+    const p = PB.find(x => namesOf(x).some(n => nick.some(k => norm(k) === norm(n))));
+    if (p) { for (const k of nick) if (!namesOf(p).some(n => norm(n) === norm(k))) p.aka.push(k); }
+    else PB.push({ name: '2forwoyne', aka: nick.slice(1) });
+    grew = true; put('kv', 1, 'pbSeed');
+  }
+  if (grew) saveBook();
   const notes = ((await all('notes')) || []).sort((a, b) => b.updated - a.updated);
   const curId = await get('kv', 'currentNote');
   let n = notes.find(x => x.id === curId) || notes[0];
