@@ -177,8 +177,8 @@ li .t1{font-weight:600;font-size:15px}
    <div class="prow"><button class="addp" id="addProd">+ Add producer</button><button class="addp" id="nickBtn">Nicknames</button></div>
   </div>
   <div class="fields">
-   <label>BPM<input type="text" id="fBpm" inputmode="numeric" autocomplete="off"></label>
-   <label>Key<input type="text" id="fKey" autocomplete="off" placeholder="F# min"></label>
+   <label>BPM<input type="text" id="fBpm" name="mb-bpm" inputmode="numeric" autocomplete="off" data-form-type="other"></label>
+   <label>Key<input type="text" id="fKey" name="mb-key" autocomplete="off" autocorrect="off" spellcheck="false" data-form-type="other" placeholder="F# min"></label>
   </div>
   </div>
   <div class="group">
@@ -436,7 +436,7 @@ function decode(ab) {
 const prods = b => b ? (b.producers || (b.producer ? [b.producer] : [])) : [];
 function renderProds() {
   const list = prods(S.beat); const rows = list.length ? list : [''];
-  $('prodList').innerHTML = rows.map((v, i) => `<div class="prod"><input type="text" data-i="${i}" value="${esc(v)}" aria-label="Producer ${i + 1}" autocomplete="off" placeholder="Producer name">${rows.length > 1 ? `<button data-x="${i}" aria-label="Remove producer ${i + 1}">&times;</button>` : ''}</div>`).join('');
+  $('prodList').innerHTML = rows.map((v, i) => `<div class="prod"><input type="text" data-i="${i}" value="${esc(v)}" aria-label="Producer ${i + 1}" name="mb-prod-${i}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other" placeholder="Who made it">${rows.length > 1 ? `<button data-x="${i}" aria-label="Remove producer ${i + 1}">&times;</button>` : ''}</div>`).join('');
 }
 function setProds(list) { if (!S.beat) return; S.beat.producers = list; delete S.beat.producer; put('beats', S.beat); paintBeat(); }
 function setProd(i, v) { const l = prods(S.beat).slice(); while (l.length <= i) l.push(''); l[i] = v; setProds(l); }
@@ -484,18 +484,36 @@ function suggest(inp) {
   g.dataset.i = inp.dataset.i;
   g.innerHTML = hits.map(({ p, via }) => `<button type="button" data-k="${PB.indexOf(p)}">${esc(p.name)}${via !== p.name ? `<small>${esc(via)}</small>` : ''}</button>`).join('');
 }
-$('prodList').addEventListener('pointerdown', e => { if (e.target.closest('.sugg button')) e.preventDefault(); });
-$('prodList').addEventListener('click', e => {
-  const c = e.target.closest('.sugg button'); if (!c) return;
-  e.stopPropagation();
-  const g = c.closest('.sugg'), i = +g.dataset.i, p = PB[+c.dataset.k]; if (!p) return;
+/* iPhone: a tap on a button while typing first closes the keyboard, the page jumps, and the tap misses.
+   Keep the keyboard up for buttons on this page so one tap does it. */
+for (const ev of ['pointerdown', 'mousedown'])
+  $('detGroup').addEventListener(ev, e => { if (e.target.closest('button') && document.activeElement && document.activeElement.matches('input')) e.preventDefault(); });
+/* pick a suggestion the moment the finger lifts, not on the later click, so one tap always lands */
+function pickChip(c) {
+  const g = c.closest('.sugg'); if (!g) return;
+  const i = +g.dataset.i, p = PB[+c.dataset.k]; if (!p) return;
   const inp = $('prodList').querySelector(`input[data-i="${i}"]`); if (inp) inp.value = p.name;
   setProd(i, p.name); g.remove();
+}
+let down = null;
+$('prodList').addEventListener('pointerdown', e => { const c = e.target.closest('.sugg button'); down = c ? { c, x: e.clientX, y: e.clientY } : null; });
+$('prodList').addEventListener('pointerup', e => {
+  const d = down; down = null; if (!d || !d.c.isConnected) return;
+  if (Math.abs(e.clientX - d.x) > 12 || Math.abs(e.clientY - d.y) > 12) return;
+  pickChip(d.c); eat = Date.now();
+});
+/* the chip row disappears on lift, so the click that follows would land on whatever moved under the finger: swallow it */
+let eat = 0;
+document.addEventListener('click', e => { if (eat && Date.now() - eat < 600) { eat = 0; e.preventDefault(); e.stopPropagation(); } }, true);
+$('prodList').addEventListener('pointercancel', () => { down = null; });
+$('prodList').addEventListener('click', e => {
+  const c = e.target.closest('.sugg button'); if (!c) return;
+  e.stopPropagation(); pickChip(c);
 }, true);
 
 /* nicknames page */
 function renderNicks() {
-  $('nickList').innerHTML = PB.map((p, k) => `<div class="group" data-k="${k}"><label>Main name<input type="text" data-f="name" value="${esc(p.name)}" autocomplete="off"></label><label>Also called<input type="text" data-f="aka" value="${esc((p.aka || []).join(', '))}" autocomplete="off" placeholder="woyne, 2fo, 2"></label><button class="addp" data-rm="${k}" style="color:var(--dim)">Remove from this list</button></div>`).join('') || '<div class="small">No producers yet. Add one here or type one on a beat.</div>';
+  $('nickList').innerHTML = PB.map((p, k) => `<div class="group" data-k="${k}"><label>Producer<input type="text" data-f="name" name="mb-main-${k}" value="${esc(p.name)}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other"></label><label>Also goes by<input type="text" data-f="aka" name="mb-aka-${k}" value="${esc((p.aka || []).join(', '))}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-form-type="other" placeholder="woyne, 2fo, 2"></label><button class="addp" data-rm="${k}" style="color:var(--dim)">Remove from this list</button></div>`).join('') || '<div class="small">No producers yet. Add one here or type one on a beat.</div>';
 }
 function readNicks() {
   const out = [];
@@ -510,7 +528,7 @@ function readNicks() {
   }
   return out;
 }
-$('nickBtn').addEventListener('click', () => { renderNicks(); $('nickPanel').hidden = false; });
+$('nickBtn').addEventListener('click', () => { document.activeElement && document.activeElement.blur(); renderNicks(); $('nickPanel').hidden = false; });
 $('nickAdd').addEventListener('click', () => { PB = readNicks(); PB.push({ name: '', aka: [] }); renderNicks(); const ins = $('nickList').querySelectorAll('[data-f=name]'); ins[ins.length - 1].focus(); });
 $('nickList').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; b.closest('.group').remove(); });
 $('nickDone').addEventListener('click', async () => {
