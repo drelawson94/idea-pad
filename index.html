@@ -226,7 +226,15 @@ function db() {
         if (!has('kv')) d.createObjectStore('kv');
         if (!has('notes')) d.createObjectStore('notes', {keyPath:'id'});
       };
-      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+      /* an older Mumbles left open in another tab holds the old storage, so this one waits until that tab closes */
+      r.onblocked = () => hint('Mumbles is open in another tab. Close that tab and this page will load.', true);
+      r.onsuccess = () => {
+        const d = r.result;
+        d.onversionchange = () => { d.close(); hint('Mumbles was updated in another tab. Reload this page.', true); };
+        if (document.getElementById('hint').classList.contains('err')) hint('Headphones on, then tap record.');
+        res(d);
+      };
+      r.onerror = () => rej(r.error);
     } catch (e) { rej(e); }
   });
   return dbp;
