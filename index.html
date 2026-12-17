@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mumbles">
 <title>Mumbles</title>
-<meta name="claude:search" content="A phone notepad for writing songs over a beat. A slim beat card with a Play button sits at the top, a Notes button at the top opens a list of all your notes with a New button, most of the screen is a lyrics page, and a small red record button at the bottom records your voice while the beat plays. Takes open in a drawer and play back with the beat underneath. It looks like Apple Notes in dark mode.">
+<meta name="claude:search" content="A phone notepad for writing songs over a beat. A slim beat card with a Play button sits at the top, a Notes button at the top opens a list of all your notes, sorted by date or BPM and filtered by producer, with a New button, most of the screen is a lyrics page, and a small red record button at the bottom records your voice while the beat plays. Takes open in a drawer and play back with the beat underneath. It looks like Apple Notes in dark mode.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -59,7 +59,11 @@ button:disabled{opacity:.35}
 #nickPanel{z-index:11}
 .addp{justify-self:start;min-height:36px;padding:0 4px;color:var(--moon);font-size:14px;font-weight:600}
 label{display:grid;gap:4px;color:var(--dim);font-size:13px}
-input[type=search]{-webkit-appearance:none;appearance:none;width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card);border:0;border-radius:12px;padding:10px 12px}
+.filt{display:flex;gap:8px;align-items:center}
+.seg{flex:none;display:flex;background:var(--card);border-radius:12px;padding:3px}
+.seg button{min-height:36px;padding:0 14px;border-radius:9px;font-size:14px;font-weight:600;color:var(--dim)}
+.seg button[aria-pressed=true]{background:var(--line);color:var(--ink)}
+.filt select{flex:1;-webkit-appearance:none;appearance:none;min-height:42px;font:600 14px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a3a19b' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center/12px 8px;border:0;border-radius:12px;padding:0 32px 0 12px;text-overflow:ellipsis}
 input[type=text]{width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .slide{grid-template-columns:6.5em 1fr;align-items:center}
 input[type=range]{width:100%;accent-color:var(--moon);height:30px}
@@ -125,9 +129,12 @@ li .t1{font-weight:600;font-size:15px}
  <section class="panel" id="notesPanel" role="dialog" aria-modal="true" aria-labelledby="notesTitle" hidden>
  <div class="sheet">
   <div class="shead"><h2 id="notesTitle">Notes</h2><div class="heads"><button class="done" id="newNote">New</button><button class="done" id="notesDone">Done</button></div></div>
-  <input type="search" id="noteSearch" placeholder="Search a producer, beat or lyric" aria-label="Search notes" autocomplete="off" enterkeyhint="search">
+  <div class="filt">
+   <div class="seg" role="group" aria-label="Sort notes"><button data-s="date" aria-pressed="true">Date</button><button data-s="bpm" aria-pressed="false">BPM</button></div>
+   <select id="prodFilter" aria-label="Show one producer"><option value="">All producers</option></select>
+  </div>
   <ul class="notes" id="noteList"></ul>
-  <p class="empty" id="noMatch" hidden>No notes match that.</p>
+  <p class="empty" id="noMatch" hidden>No notes with that producer yet.</p>
  </div>
  </section>
 
@@ -611,8 +618,14 @@ async function openNote(n) {
   showPanel(false); showNotes(false);
   paintBeat(); renderTakes();
 }
-function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) { $('noteSearch').value = ''; renderNotes(); } }
-$('noteSearch').addEventListener('input', () => renderNotes());
+function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) renderNotes(); }
+let sortBy = 'date';
+$('notesPanel').querySelector('.seg').addEventListener('click', e => {
+  const b = e.target.closest('[data-s]'); if (!b) return;
+  sortBy = b.dataset.s; put('kv', sortBy, 'sort'); paintSort(); renderNotes();
+});
+function paintSort() { for (const b of $('notesPanel').querySelectorAll('.seg button')) b.setAttribute('aria-pressed', b.dataset.s === sortBy); }
+$('prodFilter').addEventListener('change', () => renderNotes());
 /* who is on a beat, each with every name they go by. Featured artists can join this list later. */
 function credits(b) {
   return prods(b).filter(Boolean).map(v => { const p = findProd(v); return { role: 'prod', name: p ? p.name : v, all: p ? namesOf(p) : [v] }; });
@@ -631,19 +644,24 @@ async function renderNotes() {
   const [notes, beats] = await Promise.all([all('notes'), all('beats')]);
   const names = {}; for (const b of beats || []) names[b.id] = b.name;
   const byId = {}; for (const b of beats || []) byId[b.id] = b;
-  const raw = $('noteSearch').value.trim(), q = norm(raw), low = raw.toLowerCase();
-  let list = (notes || []).sort((a, b) => b.updated - a.updated).map(n => {
-    const who = credits(byId[n.beatId]);
-    const hit = q && who.filter(c => c.all.some(x => norm(x).startsWith(q)));
-    return { n, who, hit };
-  });
-  if (q) list = list.filter(({ n, hit }) => hit.length || (n.lyrics || '').toLowerCase().includes(low) || (names[n.beatId] || '').toLowerCase().includes(low));
-  $('noMatch').hidden = !q || list.length > 0;
-  $('noteList').innerHTML = list.map(({ n, who, hit }) => {
+  let list = (notes || []).map(n => { const b = byId[n.beatId]; return { n, who: credits(b), bpm: parseFloat(b && b.bpm) }; });
+  /* producer menu: everyone credited on a beat that has a note */
+  const pick = $('prodFilter').value, seen = new Map();
+  for (const x of list) for (const c of x.who) seen.set(norm(c.name), c.name);
+  const opts = [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  $('prodFilter').innerHTML = '<option value="">All producers</option>' + opts.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+  $('prodFilter').value = opts.includes(pick) ? pick : '';
+  const only = $('prodFilter').value;
+  if (only) list = list.filter(x => x.who.some(c => c.name === only));
+  list.sort(sortBy === 'bpm'
+    ? (a, b) => (isNaN(a.bpm) - isNaN(b.bpm)) || (a.bpm - b.bpm) || (b.n.updated - a.n.updated)
+    : (a, b) => b.n.updated - a.n.updated);
+  $('noMatch').hidden = !only || list.length > 0;
+  $('noteList').innerHTML = list.map(({ n, who, bpm }) => {
     const line = (n.lyrics || '').split('\n').map(x => x.trim()).find(Boolean);
     const bn = n.beatId && names[n.beatId];
     const tk = S.takes.filter(t => t.noteId === n.id).length;
-    const meta = [when(n.updated), bn || 'No beat', hit && hit.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
+    const meta = [sortBy === 'bpm' ? (isNaN(bpm) ? 'No BPM' : bpm + ' BPM') : when(n.updated), bn || 'No beat', !only && who.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
     return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
       <button class="del" data-a="del">Delete</button></li>`;
   }).join('');
@@ -696,6 +714,7 @@ async function migrate(takes) {
   await migrate(S.takes);
   const beats = (await all('beats')) || []; S.beatCount = beats.length;
   PB = (await get('kv', 'producers')) || [];
+  const sv = await get('kv', 'sort'); if (sv === 'bpm' || sv === 'date') sortBy = sv; paintSort();
   let grew = false;
   for (const b of beats) for (const v of prods(b)) if (v && !findProd(v)) { PB.push({ name: v, aka: [] }); grew = true; }
   /* the nicknames Dre gave for his twin's producer name, added once */
