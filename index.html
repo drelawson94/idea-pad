@@ -385,17 +385,28 @@ const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
 const namesOf = p => [p.name, ...(p.aka || [])];
 const findProd = v => { const n = norm(v); return n ? PB.find(p => namesOf(p).some(x => norm(x) === n)) : null; };
 const saveBook = () => put('kv', PB, 'producers');
+/* how well a typed bit fits a producer: start of the name 3, start of any word 2, anywhere inside 1 (two letters or more) */
+function fit(name, q) {
+  const n = norm(name); if (n.startsWith(q)) return 3;
+  if (String(name).toLowerCase().split(/[^a-z0-9]+/).some(w => w && w.startsWith(q))) return 2;
+  return q.length > 1 && n.includes(q) ? 1 : 0;
+}
+function bestName(p, q) {
+  let best = { score: 0, via: p.name };
+  for (const x of namesOf(p)) { const sc = fit(x, q); if (sc > best.score || (sc === best.score && sc && x === p.name)) best = { score: sc, via: x }; }
+  return best;
+}
 function suggest(inp) {
   const row = inp.closest('.prod'); let g = $('prodList').querySelector('.sugg');
   const q = norm(inp.value), me = +inp.dataset.i;
   const have = prods(S.beat).filter((v, j) => j !== me).map(norm);
-  const hits = q ? PB.filter(p => namesOf(p).some(x => norm(x).startsWith(q)) && p.name !== inp.value.trim() && !have.includes(norm(p.name)))
-    .sort((a, b) => (norm(b.name).startsWith(q) - norm(a.name).startsWith(q))).slice(0, 4) : [];
+  const scored = q ? PB.map(p => ({ p, ...bestName(p, q) })).filter(x => x.score && x.p.name !== inp.value.trim() && !have.includes(norm(x.p.name))) : [];
+  const hits = scored.sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name)).slice(0, 4);
   if (!hits.length) { if (g) g.remove(); return; }
   if (!g) { g = document.createElement('div'); g.className = 'sugg'; }
   if (g.previousElementSibling !== row) row.after(g);
   g.dataset.i = inp.dataset.i;
-  g.innerHTML = hits.map(p => { const k = PB.indexOf(p); const a = (p.aka || []).find(x => norm(x).startsWith(q) && !norm(p.name).startsWith(q)); return `<button type="button" data-k="${k}">${esc(p.name)}${a ? `<small>${esc(a)}</small>` : ''}</button>`; }).join('');
+  g.innerHTML = hits.map(({ p, via }) => `<button type="button" data-k="${PB.indexOf(p)}">${esc(p.name)}${via !== p.name ? `<small>${esc(via)}</small>` : ''}</button>`).join('');
 }
 $('prodList').addEventListener('pointerdown', e => { if (e.target.closest('.sugg button')) e.preventDefault(); });
 $('prodList').addEventListener('click', e => {
