@@ -63,7 +63,17 @@ label{display:grid;gap:4px;color:var(--dim);font-size:13px}
 .seg{flex:none;display:flex;background:var(--card);border-radius:12px;padding:3px}
 .seg button{min-height:36px;padding:0 14px;border-radius:9px;font-size:14px;font-weight:600;color:var(--dim)}
 .seg button[aria-pressed=true]{background:var(--line);color:var(--ink)}
-.filt select{flex:1;-webkit-appearance:none;appearance:none;min-height:42px;font:600 14px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a3a19b' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center/12px 8px;border:0;border-radius:12px;padding:0 32px 0 12px;text-overflow:ellipsis}
+.fbtn{flex:1;min-height:42px;padding:0 12px;border-radius:12px;background:var(--card);font-weight:600;font-size:14px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fbtn.on{color:var(--moon)}
+.fbtn.icon{flex:none;width:42px;padding:0;display:grid;place-items:center;color:var(--dim)}
+.fbtn.icon svg{width:19px;height:19px}
+.fbtn.icon[aria-expanded=true]{color:var(--moon)}
+.pbox{background:var(--card);border-radius:12px;padding:4px 12px}
+.pbox[hidden]{display:none}
+.pbox label{display:flex;align-items:center;gap:12px;min-height:44px;color:var(--ink);font-size:15px}
+.pbox input{width:20px;height:20px;accent-color:var(--moon)}
+.pbox .addp{min-height:40px}
+input[type=search]{-webkit-appearance:none;appearance:none;width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--card);border:0;border-radius:12px;padding:10px 12px}
 input[type=text]{width:100%;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 .slide{grid-template-columns:6.5em 1fr;align-items:center}
 input[type=range]{width:100%;accent-color:var(--moon);height:30px}
@@ -131,10 +141,13 @@ li .t1{font-weight:600;font-size:15px}
   <div class="shead"><h2 id="notesTitle">Notes</h2><div class="heads"><button class="done" id="newNote">New</button><button class="done" id="notesDone">Done</button></div></div>
   <div class="filt">
    <div class="seg" role="group" aria-label="Sort notes"><button data-s="date" aria-pressed="true">Date</button><button data-s="bpm" aria-pressed="false">BPM</button></div>
-   <select id="prodFilter" aria-label="Show one producer"><option value="">All producers</option></select>
+   <button class="fbtn" id="prodBtn" aria-expanded="false" aria-controls="prodBox">Producers</button>
+   <button class="fbtn icon" id="searchBtn" aria-label="Search lyrics" aria-expanded="false" aria-controls="lyrSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
   </div>
+  <div class="pbox" id="prodBox" hidden></div>
+  <input type="search" id="lyrSearch" placeholder="Search your lyrics" aria-label="Search your lyrics" autocomplete="off" enterkeyhint="search" hidden>
   <ul class="notes" id="noteList"></ul>
-  <p class="empty" id="noMatch" hidden>No notes with that producer yet.</p>
+  <p class="empty" id="noMatch" hidden>No notes match.</p>
  </div>
  </section>
 
@@ -636,7 +649,15 @@ $('notesPanel').querySelector('.seg').addEventListener('click', e => {
   sortBy = b.dataset.s; put('kv', sortBy, 'sort'); paintSort(); renderNotes();
 });
 function paintSort() { for (const b of $('notesPanel').querySelectorAll('.seg button')) b.setAttribute('aria-pressed', b.dataset.s === sortBy); }
-$('prodFilter').addEventListener('change', () => renderNotes());
+let picked = [];
+$('prodBtn').addEventListener('click', () => { const open = $('prodBox').hidden; $('prodBox').hidden = !open; $('prodBtn').setAttribute('aria-expanded', open); });
+$('prodBox').addEventListener('change', e => { const c = e.target; if (c.type !== 'checkbox') return; picked = picked.filter(v => v !== c.value); if (c.checked) picked.push(c.value); renderNotes(); });
+$('prodBox').addEventListener('click', e => { if (e.target.closest('[data-clear]')) { picked = []; renderNotes(); } });
+$('searchBtn').addEventListener('click', () => {
+  const open = $('lyrSearch').hidden; $('lyrSearch').hidden = !open; $('searchBtn').setAttribute('aria-expanded', open);
+  if (open) $('lyrSearch').focus(); else { $('lyrSearch').value = ''; renderNotes(); }
+});
+$('lyrSearch').addEventListener('input', () => renderNotes());
 /* who is on a beat, each with every name they go by. Featured artists can join this list later. */
 function credits(b) {
   return prods(b).filter(Boolean).map(v => { const p = findProd(v); return { role: 'prod', name: p ? p.name : v, all: p ? namesOf(p) : [v] }; });
@@ -656,23 +677,29 @@ async function renderNotes() {
   const names = {}; for (const b of beats || []) names[b.id] = b.name;
   const byId = {}; for (const b of beats || []) byId[b.id] = b;
   let list = (notes || []).map(n => { const b = byId[n.beatId]; return { n, who: credits(b), bpm: parseFloat(b && b.bpm) }; });
-  /* producer menu: everyone credited on a beat that has a note */
-  const pick = $('prodFilter').value, seen = new Map();
+  /* producer checkboxes: everyone credited on a beat that has a note. Ticking several shows beats that have all of them. */
+  const seen = new Map();
   for (const x of list) for (const c of x.who) seen.set(norm(c.name), c.name);
   const opts = [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  $('prodFilter').innerHTML = '<option value="">All producers</option>' + opts.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
-  $('prodFilter').value = opts.includes(pick) ? pick : '';
-  const only = $('prodFilter').value;
-  if (only) list = list.filter(x => x.who.some(c => c.name === only));
+  picked = picked.filter(v => opts.includes(v));
+  $('prodBox').innerHTML = (opts.length ? opts.map(v => `<label><input type="checkbox" value="${esc(v)}"${picked.includes(v) ? ' checked' : ''}>${esc(v)}</label>`).join('') : '<p class="small">Producers you add to beats show up here.</p>')
+    + (picked.length ? '<button class="addp" data-clear>Clear</button>' : '');
+  $('prodBtn').textContent = picked.length ? picked.join(' + ') : 'Producers';
+  $('prodBtn').classList.toggle('on', picked.length > 0);
+  const only = picked.length > 0;
+  if (only) list = list.filter(x => picked.every(v => x.who.some(c => c.name === v)));
+  const look = $('lyrSearch').hidden ? '' : $('lyrSearch').value.trim().toLowerCase();
+  if (look) list = list.filter(x => (x.n.lyrics || '').toLowerCase().includes(look));
   list.sort(sortBy === 'bpm'
     ? (a, b) => (isNaN(a.bpm) - isNaN(b.bpm)) || (a.bpm - b.bpm) || (b.n.updated - a.n.updated)
     : (a, b) => b.n.updated - a.n.updated);
-  $('noMatch').hidden = !only || list.length > 0;
+  $('noMatch').hidden = !(only || look) || list.length > 0;
   $('noteList').innerHTML = list.map(({ n, who, bpm }) => {
-    const line = (n.lyrics || '').split('\n').map(x => x.trim()).find(Boolean);
+    const lines = (n.lyrics || '').split('\n').map(x => x.trim()).filter(Boolean);
+    const line = (look && lines.find(x => x.toLowerCase().includes(look))) || lines[0];
     const bn = n.beatId && names[n.beatId];
     const tk = S.takes.filter(t => t.noteId === n.id).length;
-    const meta = [sortBy === 'bpm' ? (isNaN(bpm) ? 'No BPM' : bpm + ' BPM') : when(n.updated), bn || 'No beat', !only && who.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
+    const meta = [sortBy === 'bpm' ? (isNaN(bpm) ? 'No BPM' : bpm + ' BPM') : when(n.updated), bn || 'No beat', who.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
     return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
       <button class="del" data-a="del">Delete</button></li>`;
   }).join('');
