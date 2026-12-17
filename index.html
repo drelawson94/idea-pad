@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mumbles">
 <title>Mumbles</title>
-<meta name="claude:search" content="A phone notepad for writing songs over a beat. A slim beat card with a Play button sits at the top, most of the screen is a lyrics page that saves with each beat, and a small red record button at the bottom records your voice while the beat plays. Takes open in a drawer and play back with the beat underneath. It looks like Apple Notes in dark mode.">
+<meta name="claude:search" content="A phone notepad for writing songs over a beat. A slim beat card with a Play button sits at the top, a Notes button at the top opens a list of all your notes with a New button, most of the screen is a lyrics page, and a small red record button at the bottom records your voice while the beat plays. Takes open in a drawer and play back with the beat underneath. It looks like Apple Notes in dark mode.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -21,7 +21,10 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--moon);outline-offset:2px}
 button:disabled{opacity:.35}
-.beat{background:var(--card);border-radius:16px;padding:10px 10px 4px 14px;flex:none;margin-top:4px}
+.top{flex:none;display:flex;align-items:center;justify-content:space-between;min-height:40px}
+.menu{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 10px 0 4px;color:var(--moon);font-weight:600;font-size:16px}
+.menu svg{width:22px;height:22px}
+.beat{background:var(--card);border-radius:16px;padding:10px 10px 4px 14px;flex:none;margin-top:2px}
 .pp{flex:none;display:flex;align-items:center;gap:6px;min-height:40px;padding:0 14px 0 12px;border-radius:20px;background:#000;font-weight:600;font-size:15px}
 .pp svg{width:16px;height:16px}
 .row{display:flex;align-items:center;gap:10px}
@@ -70,6 +73,11 @@ li .t1{font-weight:600;font-size:15px}
 .del{min-width:44px;min-height:40px;color:var(--dim);font-size:14px;padding:0 6px}
 .del.sure{color:#ffb39b;font-weight:600}
 .empty{color:var(--dim);font-size:14px;margin:4px}
+.heads{display:flex;gap:8px}
+.notes li{padding:0 4px 0 0;gap:4px}
+.notes li.cur{box-shadow:inset 0 0 0 1px var(--moon)}
+.notes .open{flex:1;text-align:left;padding:10px 6px 10px 14px;min-height:56px}
+.notes .t1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dock{flex:none;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding-top:6px;margin-top:4px}
 .hint{grid-column:1/-1;color:var(--dim);font-size:13px;text-align:center;min-height:1.5em;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hint.err{color:#ffb39b;white-space:normal}
@@ -90,6 +98,10 @@ li .t1{font-weight:600;font-size:15px}
 </head>
 <body>
 <main class="app">
+ <header class="top">
+  <button class="menu" id="menuBtn" aria-label="All notes" aria-expanded="false" aria-controls="notesPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Notes</button>
+ </header>
+
  <section class="beat" aria-label="Beat">
   <div class="row">
    <div class="info">
@@ -104,10 +116,17 @@ li .t1{font-weight:600;font-size:15px}
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
  </section>
 
+ <section class="panel" id="notesPanel" role="dialog" aria-modal="true" aria-labelledby="notesTitle" hidden>
+ <div class="sheet">
+  <div class="shead"><h2 id="notesTitle">Notes</h2><div class="heads"><button class="done" id="newNote">New</button><button class="done" id="notesDone">Done</button></div></div>
+  <ul class="notes" id="noteList"></ul>
+ </div>
+ </section>
+
  <section class="panel" id="beatPanel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
  <div class="sheet">
   <div class="shead"><h2 id="sheetTitle">Beat details</h2><button class="done" id="doneBtn">Done</button></div>
-  <div class="group">
+  <div class="group" id="detGroup">
   <div class="prods">
    <div class="small">Producers</div>
    <div class="prods" id="prodList"></div>
@@ -131,7 +150,7 @@ li .t1{font-weight:600;font-size:15px}
  </section>
 
  <div class="work">
-  <textarea id="lyrics" aria-label="Lyrics" placeholder="Write your lyrics here. They save on this phone with the beat."></textarea>
+  <textarea id="lyrics" aria-label="Lyrics" placeholder="Write your lyrics here. They save on this phone."></textarea>
   <section class="takes" id="takesPanel" hidden>
    <h2>Takes</h2>
    <ul id="takes"></ul>
@@ -162,8 +181,14 @@ let dbp = null;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
     try {
-      const r = indexedDB.open('ideapad', 1);
-      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('beats', {keyPath:'id'}); d.createObjectStore('takes', {keyPath:'id'}); d.createObjectStore('kv'); };
+      const r = indexedDB.open('ideapad', 2);
+      r.onupgradeneeded = () => {
+        const d = r.result, has = n => d.objectStoreNames.contains(n);
+        if (!has('beats')) d.createObjectStore('beats', {keyPath:'id'});
+        if (!has('takes')) d.createObjectStore('takes', {keyPath:'id'});
+        if (!has('kv')) d.createObjectStore('kv');
+        if (!has('notes')) d.createObjectStore('notes', {keyPath:'id'});
+      };
       r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
     } catch (e) { rej(e); }
   });
@@ -195,7 +220,7 @@ function audio() {
 }
 function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {} }
 
-const S = { beat: null, buf: null, pos: 0, src: null, startAt: 0, startOff: 0, recording: false, takes: [], playing: null };
+const S = { note: null, beatCount: 0, beat: null, buf: null, pos: 0, src: null, startAt: 0, startOff: 0, recording: false, takes: [], playing: null };
 
 function beatNow() { return S.src ? S.startOff + (ctx.currentTime - S.startAt) : S.pos; }
 function startBeat(from) {
@@ -218,7 +243,6 @@ function paintBeat() {
   $('beatPlay').innerHTML = S.src ? PAUSE + 'Pause' : PLAY + 'Play';
   $('beatPlay').setAttribute('aria-label', S.src ? 'Pause beat' : 'Play beat');
   $('addBeat').hidden = !!S.beat; $('moreBtn').hidden = !S.beat; $('bar').hidden = !has;
-  if (!S.beat) showPanel(false);
   $('beatName').textContent = S.beat ? S.beat.name : 'No beat yet';
   tick();
 }
@@ -259,12 +283,29 @@ $('beatPlay').addEventListener('click', () => {
 
 /* add a beat */
 const pick = () => { if (!S.recording) $('file').click(); };
-$('addBeat').addEventListener('click', pick);
+$('addBeat').addEventListener('click', () => { if (S.beatCount) showPanel(true); else pick(); });
 $('newBeat').addEventListener('click', pick);
-function showPanel(on) { $('beatPanel').hidden = !on; $('moreBtn').setAttribute('aria-expanded', on); if (on) renderBeats(); }
+function showPanel(on) {
+  $('beatPanel').hidden = !on; $('moreBtn').setAttribute('aria-expanded', on);
+  if (!on) return;
+  $('detGroup').hidden = !S.beat;
+  $('sheetTitle').textContent = S.beat ? 'Beat details' : 'Pick a beat';
+  $('newBeat').textContent = S.beat ? 'Add another beat' : 'Add one from your files';
+  renderBeats();
+}
+async function loadBeat(id) {
+  stopBeat(true); S.pos = 0; S.buf = null;
+  S.beat = id ? (await get('beats', id)) || null : null;
+  if (S.beat) { try { audio(); S.buf = await decode(await S.beat.blob.arrayBuffer()); } catch (e) { S.buf = null; } }
+  fillFields();
+}
+async function setNoteBeat(id) {
+  if (!S.note) return;
+  S.note.beatId = id; S.note.updated = Date.now(); await put('notes', S.note);
+}
 $('moreBtn').addEventListener('click', () => showPanel($('beatPanel').hidden));
 $('doneBtn').addEventListener('click', () => { document.activeElement && document.activeElement.blur(); showPanel(false); });
-addEventListener('keydown', e => { if (e.key === 'Escape' && !$('beatPanel').hidden) showPanel(false); });
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('beatPanel').hidden) showPanel(false); else if (!$('notesPanel').hidden) showNotes(false); });
 async function renderBeats() {
   const list = ((await all('beats')) || []).sort((a, b) => b.added - a.added);
   $('beatList').innerHTML = list.map(b => `<button data-id="${esc(b.id)}" class="${S.beat && S.beat.id === b.id ? 'cur' : ''}">${esc(b.name)}</button>`).join('');
@@ -272,10 +313,8 @@ async function renderBeats() {
 $('beatList').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || S.recording || (S.beat && b.dataset.id === S.beat.id)) return;
   const beat = await get('beats', b.dataset.id); if (!beat) return;
-  await saveLyrics(); stopBeat(true); stopTake();
-  S.beat = beat; S.pos = 0; await put('kv', beat.id, 'current'); fillFields();
-  try { audio(); S.buf = await decode(await beat.blob.arrayBuffer()); } catch (e) { S.buf = null; }
-  paintBeat(); renderTakes(); renderBeats(); await loadLyrics();
+  stopTake(); await setNoteBeat(beat.id); await loadBeat(beat.id);
+  paintBeat(); renderTakes(); showPanel(true);
 });
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; $('file').value = ''; if (!f) return;
@@ -283,11 +322,11 @@ $('file').addEventListener('change', async () => {
   try {
     audio();
     const buf = await decode(await f.arrayBuffer());
-    stopBeat(true); stopTake(); await saveLyrics();
+    stopBeat(true); stopTake();
     const beat = { id: 'b' + Date.now(), name: f.name.replace(/\.[^.]+$/, ''), blob: f, producers: [], bpm: '', key: '', added: Date.now() };
-    await put('beats', beat); await put('kv', beat.id, 'current');
-    S.beat = beat; S.buf = buf; S.pos = 0; fillFields(); paintBeat(); renderTakes(); await loadLyrics();
-    if (!$('beatPanel').hidden) renderBeats();
+    await put('beats', beat); S.beatCount++; await setNoteBeat(beat.id);
+    S.beat = beat; S.buf = buf; S.pos = 0; fillFields(); paintBeat(); renderTakes();
+    if (!$('beatPanel').hidden) showPanel(true);
     hint('Beat ready. Add producer, BPM and key with the dots.');
   } catch (e) { hint("That file wouldn't open as audio. Try an mp3, m4a or wav.", true); }
 });
@@ -334,7 +373,7 @@ async function startRec() {
   const node = new AudioWorkletNode(ctx, 'rec');
   const mute = ctx.createGain(); mute.gain.value = 0;
   src.connect(node); node.connect(mute); mute.connect(ctx.destination);
-  rec = { stream, src, node, mute, chunks: [], first: -1, beatId: S.beat && S.buf ? S.beat.id : null, beatAnchor: null, peak: 0, mr: null, mrChunks: [] };
+  rec = { stream, src, node, mute, chunks: [], first: -1, noteId: S.note ? S.note.id : null, beatId: S.beat && S.buf ? S.beat.id : null, beatAnchor: null, peak: 0, mr: null, mrChunks: [] };
   /* backup recorder: if the live capture comes back silent, the take uses this instead */
   try { const R = rec, mr = new MediaRecorder(stream); mr.ondataavailable = e => { if (e.data && e.data.size) R.mrChunks.push(e.data); }; mr.start(); rec.mr = mr; } catch (e) {}
   $('meter').hidden = false; $('lvl').style.width = '0';
@@ -351,7 +390,7 @@ async function startRec() {
   }
   S.recording = true; S.recStart = ctx.currentTime; rec.recStart = S.recStart;
   $('rec').classList.add('on'); $('clock').classList.add('on'); $('rec').setAttribute('aria-label', 'Stop recording');
-  $('addBeat').disabled = $('newBeat').disabled = true;
+  $('addBeat').disabled = $('newBeat').disabled = $('menuBtn').disabled = true;
   hint(rec.beatId ? 'Recording over the beat. Tap to stop.' : 'Recording your voice. Tap to stop.');
 }
 function stopRec() {
@@ -369,7 +408,7 @@ async function finishRec() {
   r.stream.getTracks().forEach(t => t.stop());
   try { r.src.disconnect(); r.node.disconnect(); r.mute.disconnect(); } catch (e) {}
   stopBeat(); session('playback');
-  $('addBeat').disabled = $('newBeat').disabled = false; $('clock').textContent = '0:00';
+  $('addBeat').disabled = $('newBeat').disabled = $('menuBtn').disabled = false; $('clock').textContent = '0:00';
   let chunks = r.chunks, sr = ctx.sampleRate, startT = r.first >= 0 ? r.first / sr : r.recStart;
   let peak = 0; for (const c of chunks) for (let i = 0; i < c.length; i++) { const a = Math.abs(c[i]); if (a > peak) peak = a; }
   if (peak < 1e-4 && r.mrChunks.length) {
@@ -387,8 +426,9 @@ async function finishRec() {
   let beatPos = null;
   if (r.beatId && r.beatAnchor) beatPos = r.beatAnchor.off + (startT - r.beatAnchor.at);
   const auto = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-  const take = { id: 't' + Date.now(), beatId: r.beatId, beatPos, auto, sr, len: n / sr, pcm: new Blob([pcm.buffer]), boost, made: Date.now() };
+  const take = { id: 't' + Date.now(), noteId: r.noteId, beatId: r.beatId, beatPos, auto, sr, len: n / sr, pcm: new Blob([pcm.buffer]), boost, made: Date.now() };
   S.takes.push(take); await put('takes', take);
+  if (S.note && S.note.id === r.noteId) { S.note.updated = Date.now(); put('notes', S.note); }
   renderTakes();
   hint(peak < 0.03 ? 'Saved. It was quiet, so I turned your voice up on playback.' : 'Saved. Open Takes to hear it with the beat.');
 }
@@ -400,7 +440,7 @@ function hint(t, err) { $('hint').textContent = t; $('hint').classList.toggle('e
 
 /* ---------- takes ---------- */
 function renderTakes() {
-  const list = S.takes.filter(t => !S.beat ? !t.beatId : (t.beatId === S.beat.id || !t.beatId)).sort((a, b) => b.made - a.made);
+  const list = S.takes.filter(t => S.note && t.noteId === S.note.id).sort((a, b) => b.made - a.made);
   $('empty').hidden = list.length > 0;
   $('takesBtn').textContent = list.length ? 'Takes (' + list.length + ')' : 'Takes';
   $('takes').innerHTML = list.map((t, i) => {
@@ -453,11 +493,13 @@ $('takesBtn').addEventListener('click', () => {
 });
 $('lyrics').addEventListener('focus', () => { $('takesPanel').hidden = true; $('takesBtn').setAttribute('aria-expanded', false); showPanel(false); });
 
-/* ---------- lyrics (one sheet per beat, saved on the phone) ---------- */
-const lyrKey = () => 'lyr:' + (S.beat ? S.beat.id : 'none');
-let lyrFor = null, lyrTimer = 0;
-async function loadLyrics() { lyrFor = lyrKey(); const t = await get('kv', lyrFor); $('lyrics').value = t || ''; }
-async function saveLyrics() { clearTimeout(lyrTimer); if (lyrFor) await put('kv', $('lyrics').value, lyrFor); }
+/* ---------- lyrics (one page per note, saved on the phone) ---------- */
+let lyrTimer = 0;
+async function saveLyrics() {
+  clearTimeout(lyrTimer); const n = S.note, v = $('lyrics').value;
+  if (!n || n.lyrics === v) return;
+  n.lyrics = v; n.updated = Date.now(); await put('notes', n);
+}
 $('lyrics').addEventListener('input', () => { clearTimeout(lyrTimer); lyrTimer = setTimeout(saveLyrics, 400); });
 $('lyrics').addEventListener('blur', saveLyrics);
 addEventListener('pagehide', saveLyrics);
@@ -467,20 +509,94 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveL
 $('vol').addEventListener('input', () => { if (beatGain) beatGain.gain.value = +$('vol').value; put('kv', $('vol').value, 'vol'); });
 $('nudge').addEventListener('input', () => { $('nudgeVal').textContent = $('nudge').value + ' ms'; put('kv', $('nudge').value, 'nudge'); });
 
+/* ---------- notes ---------- */
+const blankNote = () => { const t = Date.now(); return { id: 'n' + t, beatId: null, lyrics: '', created: t, updated: t }; };
+async function openNote(n) {
+  if (S.recording) return;
+  await saveLyrics(); stopTake();
+  S.note = n; await put('kv', n.id, 'currentNote');
+  await loadBeat(n.beatId);
+  $('lyrics').value = n.lyrics || '';
+  $('takesPanel').hidden = true; $('takesBtn').setAttribute('aria-expanded', false);
+  showPanel(false); showNotes(false);
+  paintBeat(); renderTakes();
+}
+function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) renderNotes(); }
+$('menuBtn').addEventListener('click', async () => { if (S.recording) return; stopTake(); await saveLyrics(); showNotes(true); });
+$('notesDone').addEventListener('click', () => showNotes(false));
+$('newNote').addEventListener('click', async () => {
+  const n = blankNote(); await put('notes', n); await openNote(n);
+  hint('New note. Add a beat or just start writing.');
+});
+function when(t) {
+  const d = new Date(t), now = new Date();
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+async function renderNotes() {
+  const [notes, beats] = await Promise.all([all('notes'), all('beats')]);
+  const names = {}; for (const b of beats || []) names[b.id] = b.name;
+  const list = (notes || []).sort((a, b) => b.updated - a.updated);
+  $('noteList').innerHTML = list.map(n => {
+    const line = (n.lyrics || '').split('\n').map(x => x.trim()).find(Boolean);
+    const bn = n.beatId && names[n.beatId];
+    const tk = S.takes.filter(t => t.noteId === n.id).length;
+    const meta = [when(n.updated), bn || 'No beat', tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
+    return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
+      <button class="del" data-a="del">Delete</button></li>`;
+  }).join('');
+}
+$('noteList').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.closest('li').dataset.id;
+  if (b.dataset.a === 'open') { const n = await get('notes', id); if (n) openNote(n); return; }
+  if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Sure?'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Delete'; }, 3000); return; }
+  const gone = S.takes.filter(t => t.noteId === id);
+  S.takes = S.takes.filter(t => t.noteId !== id);
+  for (const t of gone) await del('takes', t.id);
+  await del('notes', id);
+  if (S.note && S.note.id === id) {
+    S.note = null;
+    const rest = ((await all('notes')) || []).sort((a, b) => b.updated - a.updated);
+    const next = rest[0] || blankNote(); if (!rest.length) await put('notes', next);
+    await openNote(next); showNotes(true);
+  } else renderNotes();
+});
+
+/* first run after the update: turn each saved beat (with its lyrics and takes) into a note */
+async function migrate(takes) {
+  if (await get('kv', 'notesV')) return;
+  const beats = (await all('beats')) || [], made = {};
+  for (const b of beats) {
+    const t = b.added || Date.now();
+    made['n' + b.id] = { id: 'n' + b.id, beatId: b.id, lyrics: (await get('kv', 'lyr:' + b.id)) || '', created: t, updated: t };
+  }
+  const none = (await get('kv', 'lyr:none')) || '';
+  if (none.trim() || takes.some(t => !t.beatId)) { const t = Date.now(); made.nnone = { id: 'nnone', beatId: null, lyrics: none, created: t, updated: t }; }
+  for (const t of takes) {
+    if (t.noteId) continue;
+    let id = t.beatId ? 'n' + t.beatId : 'nnone';
+    if (!made[id]) { const x = Date.now(); made[id] = { id, beatId: t.beatId || null, lyrics: '', created: x, updated: x }; }
+    t.noteId = id; made[id].updated = Math.max(made[id].updated, t.made || 0); await put('takes', t);
+  }
+  for (const n of Object.values(made)) await put('notes', n);
+  const cur = await get('kv', 'current');
+  if (cur && made['n' + cur]) await put('kv', 'n' + cur, 'currentNote');
+  await put('kv', 1, 'notesV');
+}
+
 /* ---------- boot ---------- */
 (async () => {
-  const [vol, nudge, cur, takes] = await Promise.all([get('kv', 'vol'), get('kv', 'nudge'), get('kv', 'current'), all('takes')]);
+  const [vol, nudge, takes] = await Promise.all([get('kv', 'vol'), get('kv', 'nudge'), all('takes')]);
   if (vol != null) $('vol').value = vol;
   if (nudge != null) { $('nudge').value = nudge; $('nudgeVal').textContent = nudge + ' ms'; }
   S.takes = takes || [];
-  if (cur) {
-    const beat = await get('beats', cur);
-    if (beat) {
-      S.beat = beat; fillFields();
-      try { audio(); S.buf = await decode(await beat.blob.arrayBuffer()); } catch (e) { S.buf = null; }
-    }
-  }
-  paintBeat(); renderTakes(); await loadLyrics();
+  await migrate(S.takes);
+  S.beatCount = ((await all('beats')) || []).length;
+  const notes = ((await all('notes')) || []).sort((a, b) => b.updated - a.updated);
+  const curId = await get('kv', 'currentNote');
+  let n = notes.find(x => x.id === curId) || notes[0];
+  if (!n) { n = blankNote(); await put('notes', n); }
+  await openNote(n);
 })();
 /* iOS keeps audio locked until a tap */
 addEventListener('pointerdown', () => { if (ctx && ctx.state !== 'running') ctx.resume(); }, { capture: true });
