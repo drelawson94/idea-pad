@@ -93,7 +93,9 @@ input[type=range]{width:100%;accent-color:var(--moon);height:30px}
 .beats{display:flex;flex-wrap:wrap;gap:6px}
 .beats button{min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);font-size:14px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .beats button.cur{border-color:var(--moon);color:var(--moon)}
-.work{position:relative;flex:1;margin-top:8px;display:flex}
+.work{position:relative;flex:1;margin-top:8px;display:flex;flex-direction:column}
+.ttl{flex:none;width:100%;border:0;background:transparent;color:var(--ink);font:700 22px/1.3 Inter,system-ui,sans-serif;padding:4px 6px 0;outline:none;text-overflow:ellipsis}
+.ttl::placeholder{color:var(--dim)}
 textarea{flex:1;width:100%;resize:none;border:0;border-radius:14px;background:transparent;color:var(--ink);font:17px/1.65 Inter,system-ui,sans-serif;padding:10px 6px}
 textarea::placeholder{color:#6e6c67}
 .takes{position:absolute;left:0;right:0;bottom:0;max-height:70%;overflow:auto;background:#222225;border:1px solid var(--line);border-radius:16px;padding:10px;box-shadow:0 -12px 30px #0008}
@@ -208,6 +210,7 @@ li .t1{font-weight:600;font-size:15px}
  </section>
 
  <div class="work">
+  <input class="ttl" id="noteTitle" type="text" aria-label="Note title" placeholder="Title" name="mb-title" autocomplete="off" autocorrect="off" spellcheck="false" data-form-type="other" enterkeyhint="done">
   <textarea id="lyrics" aria-label="Lyrics" placeholder="Write your lyrics here. They save on this phone."></textarea>
   <section class="takes" id="takesPanel" hidden>
    <h2>Takes</h2>
@@ -309,7 +312,7 @@ function paintBeat() {
   $('beatPlay').innerHTML = S.src ? PAUSE + 'Pause' : PLAY + 'Play';
   $('beatPlay').setAttribute('aria-label', S.src ? 'Pause beat' : 'Play beat');
   $('addBeat').hidden = !!S.beat; $('moreBtn').hidden = !S.beat; $('bar').hidden = !has;
-  renderTabs();
+  renderTabs().then(paintTitle);
   $('beatName').textContent = S.beat ? S.beat.name : 'No beat yet';
   tick();
 }
@@ -378,10 +381,12 @@ async function loadBeat(id) {
 async function setNoteBeat(id) {
   if (!S.note) return;
   const l = beatsOf(S.note).slice(); if (id && !l.includes(id)) l.push(id);
+  if (!S.note.first && id && !(S.note.lyrics || '').trim()) S.note.first = 'beat';
   S.note.beatIds = l; S.note.beatId = id; S.note.updated = Date.now(); await put('notes', S.note);
 }
 async function renderTabs() {
   const ids = beatsOf(S.note);
+  S.firstName = !ids[0] ? '' : S.beat && S.beat.id === ids[0] ? S.beat.name : ((await get('beats', ids[0])) || {}).name || '';
   $('beatTabs').hidden = ids.length < 2;
   if (ids.length < 2) { $('beatTabs').innerHTML = ''; return; }
   const bs = await Promise.all(ids.map(id => get('beats', id)));
@@ -701,8 +706,28 @@ let lyrTimer = 0;
 async function saveLyrics() {
   clearTimeout(lyrTimer); const n = S.note, v = $('lyrics').value;
   if (!n || n.lyrics === v) return;
-  n.lyrics = v; n.updated = Date.now(); await put('notes', n);
+  if (!n.first && v.trim()) n.first = 'lyrics';
+  n.lyrics = v; n.updated = Date.now(); await put('notes', n); paintTitle();
 }
+/* note title: one you typed, or else whatever went into the note first (a beat's name or the first lyric line) */
+function autoTitle(n, beatName) {
+  const line = ((n && n.lyrics) || '').split('\n').map(x => x.trim()).find(Boolean) || '';
+  return (n && n.first === 'beat' ? beatName || line : line || beatName) || '';
+}
+function noteTitle(n, beatName) { return (n && n.title) || autoTitle(n, beatName) || 'New note'; }
+const curBeatName = () => S.firstName || (S.beat ? S.beat.name : '');
+function paintTitle() {
+  const el = $('noteTitle'); if (!S.note || document.activeElement === el) return;
+  el.value = S.note.title || autoTitle(S.note, curBeatName());
+}
+$('noteTitle').addEventListener('input', async () => {
+  const n = S.note; if (!n) return;
+  const v = $('noteTitle').value.trim();
+  n.title = v && v !== autoTitle(n, curBeatName()) ? v : '';
+  n.updated = Date.now(); await put('notes', n);
+});
+$('noteTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('lyrics').focus(); } });
+$('noteTitle').addEventListener('blur', () => paintTitle());
 $('lyrics').addEventListener('input', () => { clearTimeout(lyrTimer); lyrTimer = setTimeout(saveLyrics, 400); });
 $('lyrics').addEventListener('blur', saveLyrics);
 addEventListener('pagehide', saveLyrics);
@@ -720,6 +745,7 @@ async function openNote(n) {
   S.note = n; await put('kv', n.id, 'currentNote');
   await loadBeat(n.beatId);
   $('lyrics').value = n.lyrics || '';
+  if (document.activeElement === $('noteTitle')) $('noteTitle').blur();
   $('takesPanel').hidden = true; $('takesBtn').setAttribute('aria-expanded', false);
   showPanel(false); showAdd(false); menu(false); showNotes(false);
   paintBeat(); renderTakes();
@@ -757,7 +783,8 @@ function when(t) {
 function hits(x, look) {
   const lyr = (x.n.lyrics || '').toLowerCase();
   if (lyr.includes(look)) return true;
-  const txt = [lyr, ...x.bs.map(b => b.name.toLowerCase())].join('\n');
+  if (x.ttl.toLowerCase().includes(look)) return true;
+  const txt = [lyr, x.ttl.toLowerCase(), ...x.bs.map(b => b.name.toLowerCase())].join('\n');
   const nm = [...x.bs.map(b => norm(b.name)), ...x.who.flatMap(c => c.all.map(norm))];
   const kn = v => String(v).toLowerCase().replace(/[^a-z0-9#]/g, '');
   const keys = x.bs.map(b => kn(b.key || '')).filter(Boolean);
@@ -779,7 +806,7 @@ async function renderNotes() {
     const bs = beatsOf(n).map(id => byId[id]).filter(Boolean), who = [];
     for (const b of bs) for (const c of credits(b)) if (!who.some(w => w.name === c.name)) who.push(c);
     const first = byId[n.beatId] || bs[0];
-    return { n, who, bs, bn: bs.map(b => b.name).join(' + '), bpm: parseFloat(first && first.bpm) };
+    return { n, who, bs, bn: bs.map(b => b.name).join(' + '), ttl: noteTitle(n, bs[0] && bs[0].name), bpm: parseFloat(first && first.bpm) };
   });
   /* producer checkboxes: everyone credited on a beat that has a note. Ticking several shows beats that have all of them. */
   const seen = new Map();
@@ -799,12 +826,12 @@ async function renderNotes() {
     ? (a, b) => (isNaN(a.bpm) - isNaN(b.bpm)) || (a.bpm - b.bpm) || (b.n.updated - a.n.updated)
     : (a, b) => b.n.updated - a.n.updated);
   $('noMatch').hidden = !(only || look) || list.length > 0;
-  $('noteList').innerHTML = list.map(({ n, who, bpm, bn }) => {
+  $('noteList').innerHTML = list.map(({ n, who, bpm, bn, ttl }) => {
     const lines = (n.lyrics || '').split('\n').map(x => x.trim()).filter(Boolean);
-    const line = (look && lines.find(x => x.toLowerCase().includes(look))) || lines[0];
+    const hit = look && !ttl.toLowerCase().includes(look) && lines.find(x => x.toLowerCase().includes(look));
     const tk = S.takes.filter(t => t.noteId === n.id).length;
     const meta = [sortBy === 'bpm' ? (isNaN(bpm) ? 'No BPM' : bpm + ' BPM') : when(n.updated), bn || 'No beat', who.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
-    return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
+    return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(ttl)}</div><div class="meta">${esc(meta)}</div>${hit && hit !== ttl ? `<div class="meta">“${esc(hit)}”</div>` : ''}</button>
       <button class="del" data-a="del">Delete</button></li>`;
   }).join('');
 }
