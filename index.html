@@ -24,6 +24,18 @@ button:disabled{opacity:.35}
 .top{flex:none;display:flex;align-items:center;justify-content:space-between;min-height:40px}
 .menu{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 10px 0 4px;color:var(--moon);font-weight:600;font-size:16px}
 .menu svg{width:22px;height:22px}
+.plus{position:relative}
+.plus>button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--moon)}
+.plus>button svg{width:24px;height:24px}
+.pop{position:absolute;right:0;top:44px;z-index:5;min-width:180px;background:#2a2a2d;border:1px solid var(--line);border-radius:14px;padding:4px;box-shadow:0 12px 30px #000a}
+.pop[hidden]{display:none}
+.pop button{display:block;width:100%;text-align:left;min-height:44px;padding:0 14px;border-radius:10px;font-size:16px}
+.pop button:active{background:var(--line)}
+.tabs{flex:none;display:flex;gap:6px;overflow-x:auto;margin:2px 0 6px;scrollbar-width:none}
+.tabs[hidden]{display:none}
+.tabs button{flex:none;max-width:60%;min-height:32px;padding:0 12px;border-radius:16px;border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs button.cur{border-color:var(--moon);color:var(--moon)}
+.rm{justify-self:start;min-height:40px;color:#ffb39b;font-size:14px;font-weight:600}
 .beat{background:var(--card);border-radius:16px;padding:10px 10px 4px 14px;flex:none;margin-top:2px}
 .pp{flex:none;display:flex;align-items:center;gap:6px;min-height:40px;padding:0 14px 0 12px;border-radius:20px;background:#000;font-weight:600;font-size:15px}
 .pp svg{width:16px;height:16px}
@@ -120,7 +132,11 @@ li .t1{font-weight:600;font-size:15px}
 <main class="app">
  <header class="top">
   <button class="menu" id="menuBtn" aria-label="All notes" aria-expanded="false" aria-controls="notesPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Notes</button>
+  <div class="plus"><button id="plusBtn" aria-label="Add" aria-haspopup="menu" aria-expanded="false" aria-controls="plusMenu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+   <div class="pop" id="plusMenu" role="menu" hidden><button role="menuitem" id="mAddBeat">Add beat</button></div>
+  </div>
  </header>
+ <div class="tabs" id="beatTabs" aria-label="Beats in this note" hidden></div>
 
  <section class="beat" aria-label="Beat">
   <div class="row">
@@ -166,14 +182,19 @@ li .t1{font-weight:600;font-size:15px}
   </div>
   </div>
   <div class="group">
-  <div><div class="small" style="margin-bottom:6px">Your beats</div><div class="beats" id="beatList"></div></div>
-  <button class="pill" id="newBeat" style="justify-self:start">Add another beat</button>
-  </div>
-  <div class="group">
   <label class="slide">Beat volume<input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
   <label class="slide">Voice timing<input type="range" id="nudge" min="-300" max="300" step="10" value="0"></label>
   <div class="small">If your voice plays back behind the beat (common with AirPods), slide timing left. <span id="nudgeVal">0 ms</span></div>
   </div>
+  <button class="rm" id="rmBeat">Take this beat off the note</button>
+ </div>
+ </section>
+
+ <section class="panel" id="addPanel" role="dialog" aria-modal="true" aria-labelledby="addTitle" hidden>
+ <div class="sheet">
+  <div class="shead"><h2 id="addTitle">Add a beat</h2><button class="done" id="addDone">Done</button></div>
+  <button class="pill accent" id="newBeat" style="justify-self:start">Choose a file</button>
+  <div class="group" id="savedGroup"><div class="small">Or use one you already saved</div><div class="beats" id="beatList"></div></div>
  </div>
  </section>
 
@@ -288,6 +309,7 @@ function paintBeat() {
   $('beatPlay').innerHTML = S.src ? PAUSE + 'Pause' : PLAY + 'Play';
   $('beatPlay').setAttribute('aria-label', S.src ? 'Pause beat' : 'Play beat');
   $('addBeat').hidden = !!S.beat; $('moreBtn').hidden = !S.beat; $('bar').hidden = !has;
+  renderTabs();
   $('beatName').textContent = S.beat ? S.beat.name : 'No beat yet';
   tick();
 }
@@ -328,38 +350,72 @@ $('beatPlay').addEventListener('click', () => {
 
 /* add a beat */
 const pick = () => { if (!S.recording) $('file').click(); };
-$('addBeat').addEventListener('click', () => { if (S.beatCount) showPanel(true); else pick(); });
+/* Add beat: from the + menu or the card. Saved beats can be reused; with none saved, go straight to files. */
+const startAdd = () => { if (S.recording) return; menu(false); if (S.beatCount) showAdd(true); else pick(); };
+$('addBeat').addEventListener('click', startAdd);
+$('mAddBeat').addEventListener('click', startAdd);
 $('newBeat').addEventListener('click', pick);
-function showPanel(on) {
-  $('beatPanel').hidden = !on; $('moreBtn').setAttribute('aria-expanded', on);
-  if (!on) return;
-  $('detGroup').hidden = !S.beat;
-  $('sheetTitle').textContent = S.beat ? 'Beat details' : 'Pick a beat';
-  $('newBeat').textContent = S.beat ? 'Add another beat' : 'Add one from your files';
-  renderBeats();
+function menu(on) { $('plusMenu').hidden = !on; $('plusBtn').setAttribute('aria-expanded', on); }
+$('plusBtn').addEventListener('click', e => { e.stopPropagation(); menu($('plusMenu').hidden); });
+addEventListener('click', e => { if (!$('plusMenu').hidden && !e.target.closest('.plus')) menu(false); });
+function showAdd(on) { $('addPanel').hidden = !on; if (on) renderBeats(); }
+$('addDone').addEventListener('click', () => showAdd(false));
+function showPanel(on) { $('beatPanel').hidden = !on || !S.beat; $('moreBtn').setAttribute('aria-expanded', on && !!S.beat); }
+const beatsOf = n => n ? (n.beatIds || (n.beatId ? [n.beatId] : [])) : [];
+const bufs = new Map();
+async function bufFor(beat) {
+  if (!beat) return null;
+  if (bufs.has(beat.id)) return bufs.get(beat.id);
+  try { audio(); const b = await decode(await beat.blob.arrayBuffer()); bufs.set(beat.id, b); return b; } catch (e) { return null; }
 }
 async function loadBeat(id) {
   stopBeat(true); S.pos = 0; S.buf = null;
   S.beat = id ? (await get('beats', id)) || null : null;
-  if (S.beat) { try { audio(); S.buf = await decode(await S.beat.blob.arrayBuffer()); } catch (e) { S.buf = null; } }
+  S.buf = await bufFor(S.beat);
   fillFields();
 }
+/* the note keeps a list of beats; beatId is the one showing now */
 async function setNoteBeat(id) {
   if (!S.note) return;
-  S.note.beatId = id; S.note.updated = Date.now(); await put('notes', S.note);
+  const l = beatsOf(S.note).slice(); if (id && !l.includes(id)) l.push(id);
+  S.note.beatIds = l; S.note.beatId = id; S.note.updated = Date.now(); await put('notes', S.note);
 }
+async function renderTabs() {
+  const ids = beatsOf(S.note);
+  $('beatTabs').hidden = ids.length < 2;
+  if (ids.length < 2) { $('beatTabs').innerHTML = ''; return; }
+  const bs = await Promise.all(ids.map(id => get('beats', id)));
+  $('beatTabs').innerHTML = bs.map((b, i) => b ? `<button data-id="${esc(b.id)}" class="${S.beat && S.beat.id === b.id ? 'cur' : ''}">${esc(b.name)}</button>` : '').join('');
+}
+$('beatTabs').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || S.recording || (S.beat && b.dataset.id === S.beat.id)) return;
+  stopTake(); await setNoteBeat(b.dataset.id); await loadBeat(b.dataset.id); paintBeat();
+});
+$('rmBeat').addEventListener('click', async () => {
+  const b = $('rmBeat');
+  if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Sure? Tap again'; setTimeout(() => { b.classList.remove('sure'); b.textContent = 'Take this beat off the note'; }, 3000); return; }
+  b.classList.remove('sure'); b.textContent = 'Take this beat off the note';
+  if (!S.note || !S.beat || S.recording) return;
+  stopTake();
+  const l = beatsOf(S.note).filter(id => id !== S.beat.id);
+  S.note.beatIds = l; S.note.beatId = l[l.length - 1] || null; S.note.updated = Date.now(); await put('notes', S.note);
+  await loadBeat(S.note.beatId); showPanel(false); paintBeat();
+  hint('Beat taken off this note. It stays saved for other notes.');
+});
 $('moreBtn').addEventListener('click', () => showPanel($('beatPanel').hidden));
 $('doneBtn').addEventListener('click', () => { document.activeElement && document.activeElement.blur(); showPanel(false); });
-addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('nickPanel').hidden) $('nickPanel').hidden = true; else if (!$('beatPanel').hidden) showPanel(false); else if (!$('notesPanel').hidden) showNotes(false); });
+addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (!$('plusMenu').hidden) menu(false); else if (!$('nickPanel').hidden) $('nickPanel').hidden = true; else if (!$('addPanel').hidden) showAdd(false); else if (!$('beatPanel').hidden) showPanel(false); else if (!$('notesPanel').hidden) showNotes(false); });
 async function renderBeats() {
-  const list = ((await all('beats')) || []).sort((a, b) => b.added - a.added);
-  $('beatList').innerHTML = list.map(b => `<button data-id="${esc(b.id)}" class="${S.beat && S.beat.id === b.id ? 'cur' : ''}">${esc(b.name)}</button>`).join('');
+  const mine = beatsOf(S.note);
+  const list = ((await all('beats')) || []).filter(b => !mine.includes(b.id)).sort((a, b) => b.added - a.added);
+  $('savedGroup').hidden = !list.length;
+  $('beatList').innerHTML = list.map(b => `<button data-id="${esc(b.id)}">${esc(b.name)}</button>`).join('');
 }
 $('beatList').addEventListener('click', async e => {
-  const b = e.target.closest('button'); if (!b || S.recording || (S.beat && b.dataset.id === S.beat.id)) return;
+  const b = e.target.closest('button'); if (!b || S.recording) return;
   const beat = await get('beats', b.dataset.id); if (!beat) return;
   stopTake(); await setNoteBeat(beat.id); await loadBeat(beat.id);
-  paintBeat(); renderTakes(); showPanel(true);
+  paintBeat(); renderTakes(); showAdd(false);
 });
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; $('file').value = ''; if (!f) return;
@@ -370,8 +426,7 @@ $('file').addEventListener('change', async () => {
     stopBeat(true); stopTake();
     const beat = { id: 'b' + Date.now(), name: f.name.replace(/\.[^.]+$/, ''), blob: f, producers: [], bpm: '', key: '', added: Date.now() };
     await put('beats', beat); S.beatCount++; await setNoteBeat(beat.id);
-    S.beat = beat; S.buf = buf; S.pos = 0; fillFields(); paintBeat(); renderTakes();
-    if (!$('beatPanel').hidden) showPanel(true);
+    bufs.set(beat.id, buf); S.beat = beat; S.buf = buf; S.pos = 0; fillFields(); paintBeat(); renderTakes(); showAdd(false);
     hint('Beat ready. Add producer, BPM and key with the dots.');
   } catch (e) { hint("That file wouldn't open as audio. Try an mp3, m4a or wav.", true); }
 });
@@ -519,7 +574,7 @@ async function startRec() {
   }
   S.recording = true; S.recStart = ctx.currentTime; rec.recStart = S.recStart;
   $('rec').classList.add('on'); $('clock').classList.add('on'); $('rec').setAttribute('aria-label', 'Stop recording');
-  $('addBeat').disabled = $('newBeat').disabled = $('menuBtn').disabled = true;
+  $('addBeat').disabled = $('plusBtn').disabled = $('menuBtn').disabled = true;
   hint(rec.beatId ? 'Recording over the beat. Tap to stop.' : 'Recording your voice. Tap to stop.');
 }
 function stopRec() {
@@ -537,7 +592,7 @@ async function finishRec() {
   r.stream.getTracks().forEach(t => t.stop());
   try { r.src.disconnect(); r.node.disconnect(); r.mute.disconnect(); } catch (e) {}
   stopBeat(); session('playback');
-  $('addBeat').disabled = $('newBeat').disabled = $('menuBtn').disabled = false; $('clock').textContent = '0:00';
+  $('addBeat').disabled = $('plusBtn').disabled = $('menuBtn').disabled = false; $('clock').textContent = '0:00';
   let chunks = r.chunks, sr = ctx.sampleRate, startT = r.first >= 0 ? r.first / sr : r.recStart;
   let peak = 0; for (const c of chunks) for (let i = 0; i < c.length; i++) { const a = Math.abs(c[i]); if (a > peak) peak = a; }
   if (peak < 1e-4 && r.mrChunks.length) {
@@ -600,10 +655,11 @@ async function playTake(t) {
   const v = ctx.createBufferSource(); v.buffer = vb; nodes.push(v);
   const vg = ctx.createGain(); vg.gain.value = t.boost || 1; v.connect(vg); vg.connect(ctx.destination);
   let end = at + vb.duration;
-  if (t.beatId && t.beatPos !== null && S.buf && S.beat && S.beat.id === t.beatId) {
+  const tb = t.beatId && t.beatPos !== null ? (S.beat && S.beat.id === t.beatId ? S.buf : await bufFor(await get('beats', t.beatId))) : null;
+  if (tb) {
     const p = t.beatPos - t.auto + (+$('nudge').value) / 1000;
-    const bs = ctx.createBufferSource(); bs.buffer = S.buf; bs.connect(beatGain); nodes.push(bs);
-    if (p >= 0) bs.start(at, Math.min(p, S.buf.duration)); else bs.start(at - p, 0);
+    const bs = ctx.createBufferSource(); bs.buffer = tb; bs.connect(beatGain); nodes.push(bs);
+    if (p >= 0) bs.start(at, Math.min(p, tb.duration)); else bs.start(at - p, 0);
   }
   v.start(at);
   v.onended = () => { if (S.playing && S.playing.nodes === nodes) stopTake(); };
@@ -639,7 +695,7 @@ $('vol').addEventListener('input', () => { if (beatGain) beatGain.gain.value = +
 $('nudge').addEventListener('input', () => { $('nudgeVal').textContent = $('nudge').value + ' ms'; put('kv', $('nudge').value, 'nudge'); });
 
 /* ---------- notes ---------- */
-const blankNote = () => { const t = Date.now(); return { id: 'n' + t, beatId: null, lyrics: '', created: t, updated: t }; };
+const blankNote = () => { const t = Date.now(); return { id: 'n' + t, beatId: null, beatIds: [], lyrics: '', created: t, updated: t }; };
 async function openNote(n) {
   if (S.recording) return;
   await saveLyrics(); stopTake();
@@ -647,7 +703,7 @@ async function openNote(n) {
   await loadBeat(n.beatId);
   $('lyrics').value = n.lyrics || '';
   $('takesPanel').hidden = true; $('takesBtn').setAttribute('aria-expanded', false);
-  showPanel(false); showNotes(false);
+  showPanel(false); showAdd(false); menu(false); showNotes(false);
   paintBeat(); renderTakes();
 }
 function showNotes(on) { $('notesPanel').hidden = !on; $('menuBtn').setAttribute('aria-expanded', on); if (on) renderNotes(); }
@@ -684,7 +740,12 @@ async function renderNotes() {
   const [notes, beats] = await Promise.all([all('notes'), all('beats')]);
   const names = {}; for (const b of beats || []) names[b.id] = b.name;
   const byId = {}; for (const b of beats || []) byId[b.id] = b;
-  let list = (notes || []).map(n => { const b = byId[n.beatId]; return { n, who: credits(b), bpm: parseFloat(b && b.bpm) }; });
+  let list = (notes || []).map(n => {
+    const bs = beatsOf(n).map(id => byId[id]).filter(Boolean), who = [];
+    for (const b of bs) for (const c of credits(b)) if (!who.some(w => w.name === c.name)) who.push(c);
+    const first = byId[n.beatId] || bs[0];
+    return { n, who, bn: bs.map(b => b.name).join(' + '), bpm: parseFloat(first && first.bpm) };
+  });
   /* producer checkboxes: everyone credited on a beat that has a note. Ticking several shows beats that have all of them. */
   const seen = new Map();
   for (const x of list) for (const c of x.who) seen.set(norm(c.name), c.name);
@@ -702,10 +763,9 @@ async function renderNotes() {
     ? (a, b) => (isNaN(a.bpm) - isNaN(b.bpm)) || (a.bpm - b.bpm) || (b.n.updated - a.n.updated)
     : (a, b) => b.n.updated - a.n.updated);
   $('noMatch').hidden = !(only || look) || list.length > 0;
-  $('noteList').innerHTML = list.map(({ n, who, bpm }) => {
+  $('noteList').innerHTML = list.map(({ n, who, bpm, bn }) => {
     const lines = (n.lyrics || '').split('\n').map(x => x.trim()).filter(Boolean);
     const line = (look && lines.find(x => x.toLowerCase().includes(look))) || lines[0];
-    const bn = n.beatId && names[n.beatId];
     const tk = S.takes.filter(t => t.noteId === n.id).length;
     const meta = [sortBy === 'bpm' ? (isNaN(bpm) ? 'No BPM' : bpm + ' BPM') : when(n.updated), bn || 'No beat', who.length && 'prod. ' + who.map(c => c.name).join(', '), tk && tk + (tk > 1 ? ' takes' : ' take')].filter(Boolean).join(' · ');
     return `<li data-id="${esc(n.id)}" class="${S.note && S.note.id === n.id ? 'cur' : ''}"><button class="open" data-a="open"><div class="t1">${esc(line || bn || 'New note')}</div><div class="meta">${esc(meta)}</div></button>
