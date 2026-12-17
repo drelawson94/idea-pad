@@ -76,6 +76,8 @@ li .t1{font-weight:600;font-size:15px}
 .rec.on .ring{opacity:1}
 .clock{justify-self:end;font:600 17px/1 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--dim);padding-right:6px}
 .clock.on{color:var(--sun)}
+.meter{grid-column:1/-1;height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin-bottom:6px}
+.meter b{display:block;height:100%;width:0;background:#7ee08a;transition:width .08s}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -123,6 +125,7 @@ li .t1{font-weight:600;font-size:15px}
 
  <footer class="dock">
   <div class="hint" id="hint">Headphones on, then tap record.</div>
+  <div class="meter" id="meter" hidden><b id="lvl"></b></div>
   <button class="tk" id="takesBtn" aria-expanded="false" aria-controls="takesPanel">Takes</button>
   <button class="rec" id="rec" aria-label="Start recording"><div class="ring" id="ring"></div><span></span></button>
   <div class="clock" id="clock">0:00</div>
@@ -302,7 +305,7 @@ async function startRec() {
   audio(); session('play-and-record');
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (e) { session('playback'); return micBlocked(e); }
   try {
     if (!workletReady) workletReady = ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type:'application/javascript'})));
@@ -313,11 +316,14 @@ async function startRec() {
   const node = new AudioWorkletNode(ctx, 'rec');
   const mute = ctx.createGain(); mute.gain.value = 0;
   src.connect(node); node.connect(mute); mute.connect(ctx.destination);
-  rec = { stream, src, node, mute, chunks: [], first: -1, beatId: S.beat && S.buf ? S.beat.id : null, beatAnchor: null };
+  rec = { stream, src, node, mute, chunks: [], first: -1, beatId: S.beat && S.buf ? S.beat.id : null, beatAnchor: null, peak: 0, mr: null, mrChunks: [] };
+  /* backup recorder: if the live capture comes back silent, the take uses this instead */
+  try { const R = rec, mr = new MediaRecorder(stream); mr.ondataavailable = e => { if (e.data && e.data.size) R.mrChunks.push(e.data); }; mr.start(); rec.mr = mr; } catch (e) {}
+  $('meter').hidden = false; $('lvl').style.width = '0';
   node.port.onmessage = e => {
     const m = e.data;
     if (m === 'done') return finishRec();
-    if (m.lvl !== undefined) { const v = Math.min(1, m.lvl * 6); $('ring').style.transform = 'scale(' + (1 + v * 0.12) + ')'; return; }
+    if (m.lvl !== undefined) { const v = Math.min(1, Math.sqrt(m.lvl) * 2.5); $('ring').style.transform = 'scale(' + (1 + v * 0.12) + ')'; $('lvl').style.width = (v * 100) + '%'; return; }
     if (rec.first < 0) rec.first = m.f;
     rec.chunks.push(m.d);
   };
@@ -325,7 +331,7 @@ async function startRec() {
     if (!S.src) startBeat(S.pos);
     rec.beatAnchor = { at: S.startAt, off: S.startOff };
   }
-  S.recording = true; S.recStart = ctx.currentTime;
+  S.recording = true; S.recStart = ctx.currentTime; rec.recStart = S.recStart;
   $('rec').classList.add('on'); $('clock').classList.add('on'); $('rec').setAttribute('aria-label', 'Stop recording');
   $('addBeat').disabled = $('newBeat').disabled = true;
   hint(rec.beatId ? 'Recording over the beat. Tap to stop.' : 'Recording your voice. Tap to stop.');
@@ -334,27 +340,39 @@ function stopRec() {
   if (!rec) return;
   S.recording = false;
   $('rec').classList.remove('on'); $('clock').classList.remove('on'); $('rec').setAttribute('aria-label', 'Start recording'); $('ring').style.transform = '';
+  $('meter').hidden = true;
+  if (rec.mr && rec.mr.state !== 'inactive') { const r = rec; r.mrDone = new Promise(res => { r.mr.onstop = res; setTimeout(res, 1500); }); try { r.mr.stop(); } catch (e) {} }
   rec.node.port.postMessage('stop');
   setTimeout(() => { if (rec) finishRec(); }, 800);
 }
 async function finishRec() {
   const r = rec; if (!r) return; rec = null;
+  if (r.mrDone) await r.mrDone;
   r.stream.getTracks().forEach(t => t.stop());
   try { r.src.disconnect(); r.node.disconnect(); r.mute.disconnect(); } catch (e) {}
   stopBeat(); session('playback');
   $('addBeat').disabled = $('newBeat').disabled = false; $('clock').textContent = '0:00';
-  const n = r.chunks.reduce((a, c) => a + c.length, 0);
-  if (!n) return hint("Nothing came through the mic. Check that it's allowed, then try again.", true);
+  let chunks = r.chunks, sr = ctx.sampleRate, startT = r.first >= 0 ? r.first / sr : r.recStart;
+  let peak = 0; for (const c of chunks) for (let i = 0; i < c.length; i++) { const a = Math.abs(c[i]); if (a > peak) peak = a; }
+  if (peak < 1e-4 && r.mrChunks.length) {
+    try {
+      const ab = await new Blob(r.mrChunks, { type: r.mr.mimeType || '' }).arrayBuffer();
+      const b = await decode(ab); chunks = [b.getChannelData(0)]; sr = b.sampleRate; startT = r.recStart;
+      peak = 0; for (const v of chunks[0]) { const a = Math.abs(v); if (a > peak) peak = a; }
+    } catch (e) {}
+  }
+  const n = chunks.reduce((a, c) => a + c.length, 0);
+  if (!n || peak < 1e-4) return hint("Nothing came through the mic. Check it's allowed for this site, then try again.", true);
   const pcm = new Int16Array(n); let o = 0;
-  for (const c of r.chunks) { for (let i = 0; i < c.length; i++) { const v = Math.max(-1, Math.min(1, c[i])); pcm[o++] = v < 0 ? v * 0x8000 : v * 0x7fff; } }
-  const sr = ctx.sampleRate;
+  for (const c of chunks) { for (let i = 0; i < c.length; i++) { const v = Math.max(-1, Math.min(1, c[i])); pcm[o++] = v < 0 ? v * 0x8000 : v * 0x7fff; } }
+  const boost = Math.min(10, 0.9 / peak);
   let beatPos = null;
-  if (r.beatId && r.beatAnchor) beatPos = r.beatAnchor.off + (r.first / sr - r.beatAnchor.at);
+  if (r.beatId && r.beatAnchor) beatPos = r.beatAnchor.off + (startT - r.beatAnchor.at);
   const auto = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-  const take = { id: 't' + Date.now(), beatId: r.beatId, beatPos, auto, sr, len: n / sr, pcm: new Blob([pcm.buffer]), made: Date.now() };
+  const take = { id: 't' + Date.now(), beatId: r.beatId, beatPos, auto, sr, len: n / sr, pcm: new Blob([pcm.buffer]), boost, made: Date.now() };
   S.takes.push(take); await put('takes', take);
   renderTakes();
-  hint('Saved. Open Takes to hear it with the beat.');
+  hint(peak < 0.03 ? 'Saved. It was quiet, so I turned your voice up on playback.' : 'Saved. Open Takes to hear it with the beat.');
 }
 function micBlocked(e) {
   if (inFrame) return hint("Recording can't run inside this preview. It works once the app has its own web address.", true);
@@ -392,7 +410,8 @@ async function playTake(t) {
   const vb = ctx.createBuffer(1, pcm.length, t.sr); const ch = vb.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
   const at = ctx.currentTime + 0.08; const nodes = [];
-  const v = ctx.createBufferSource(); v.buffer = vb; v.connect(ctx.destination); nodes.push(v);
+  const v = ctx.createBufferSource(); v.buffer = vb; nodes.push(v);
+  const vg = ctx.createGain(); vg.gain.value = t.boost || 1; v.connect(vg); vg.connect(ctx.destination);
   let end = at + vb.duration;
   if (t.beatId && t.beatPos !== null && S.buf && S.beat && S.beat.id === t.beatId) {
     const p = t.beatPos - t.auto + (+$('nudge').value) / 1000;
