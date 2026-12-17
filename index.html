@@ -385,11 +385,11 @@ const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
 const namesOf = p => [p.name, ...(p.aka || [])];
 const findProd = v => { const n = norm(v); return n ? PB.find(p => namesOf(p).some(x => norm(x) === n)) : null; };
 const saveBook = () => put('kv', PB, 'producers');
-/* how well a typed bit fits a producer: start of the name 3, start of any word 2, anywhere inside 1 (two letters or more) */
+/* how well a typed bit fits a producer: start of the name 3, start of any word 2, anywhere inside 1 */
 function fit(name, q) {
   const n = norm(name); if (n.startsWith(q)) return 3;
   if (String(name).toLowerCase().split(/[^a-z0-9]+/).some(w => w && w.startsWith(q))) return 2;
-  return q.length > 1 && n.includes(q) ? 1 : 0;
+  return n.includes(q) ? 1 : 0;
 }
 function bestName(p, q) {
   let best = { score: 0, via: p.name };
