@@ -37,7 +37,14 @@ button:disabled{opacity:.35}
 .bar{position:relative;height:20px;margin:2px 2px 0;touch-action:none}
 .bar i{position:absolute;inset:8px 0;border-radius:2px;background:var(--line)}
 .bar b{position:absolute;left:0;top:8px;height:4px;border-radius:2px;background:var(--moon);width:0}
-.panel{background:var(--card);border-radius:14px;padding:12px;margin-top:8px;display:grid;gap:12px;flex:none;max-height:55dvh;overflow:auto}
+.panel{position:fixed;inset:0;z-index:10;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 8px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+.panel[hidden]{display:none}
+.sheet{max-width:620px;margin:0 auto;display:grid;gap:16px;align-content:start}
+.shead{position:sticky;top:0;z-index:1;background:var(--bg);display:flex;align-items:center;justify-content:space-between;padding:6px 0}
+.shead h2{font:700 20px/1.2 Archivo,system-ui,sans-serif;margin:0}
+.done{min-height:44px;padding:0 16px;border-radius:22px;background:var(--card);color:var(--moon);font-weight:600}
+.group{background:var(--card);border-radius:14px;padding:12px;display:grid;gap:12px}
+.group input[type=text]{background:var(--bg)}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .prods{display:grid;gap:6px}
 .prod{display:flex;gap:6px;align-items:center}
@@ -68,7 +75,7 @@ li .t1{font-weight:600;font-size:15px}
 .hint.err{color:#ffb39b;white-space:normal}
 .tk{justify-self:start;min-height:44px;padding:0 14px;border-radius:22px;background:var(--card);font-size:14px;font-weight:600}
 .tk[aria-expanded=true]{background:var(--line)}
-.rec{order:3;position:relative;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#ff8a5f,var(--sun) 60%,#d9481f);box-shadow:0 0 0 5px #2b2220;display:grid;place-items:center;transition:transform .15s}
+.rec{order:3;margin-right:6px;position:relative;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#ff8a5f,var(--sun) 60%,#d9481f);box-shadow:0 0 0 5px #2b2220;display:grid;place-items:center;transition:transform .15s}
 .rec:active{transform:scale(.95)}
 .rec span{width:20px;height:20px;border-radius:50%;background:#fff3ec;transition:border-radius .2s,width .2s,height .2s}
 .rec.on span{width:18px;height:18px;border-radius:4px}
@@ -97,7 +104,10 @@ li .t1{font-weight:600;font-size:15px}
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden>
  </section>
 
- <section class="panel" id="beatPanel" hidden>
+ <section class="panel" id="beatPanel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+ <div class="sheet">
+  <div class="shead"><h2 id="sheetTitle">Beat details</h2><button class="done" id="doneBtn">Done</button></div>
+  <div class="group">
   <div class="prods">
    <div class="small">Producers</div>
    <div class="prods" id="prodList"></div>
@@ -107,11 +117,17 @@ li .t1{font-weight:600;font-size:15px}
    <label>BPM<input type="text" id="fBpm" inputmode="numeric" autocomplete="off"></label>
    <label>Key<input type="text" id="fKey" autocomplete="off" placeholder="F# min"></label>
   </div>
+  </div>
+  <div class="group">
   <div><div class="small" style="margin-bottom:6px">Your beats</div><div class="beats" id="beatList"></div></div>
   <button class="pill" id="newBeat" style="justify-self:start">Add another beat</button>
+  </div>
+  <div class="group">
   <label class="slide">Beat volume<input type="range" id="vol" min="0" max="1" step="0.01" value="0.8"></label>
   <label class="slide">Voice timing<input type="range" id="nudge" min="-300" max="300" step="10" value="0"></label>
   <div class="small">If your voice plays back behind the beat (common with AirPods), slide timing left. <span id="nudgeVal">0 ms</span></div>
+  </div>
+ </div>
  </section>
 
  <div class="work">
@@ -247,6 +263,8 @@ $('addBeat').addEventListener('click', pick);
 $('newBeat').addEventListener('click', pick);
 function showPanel(on) { $('beatPanel').hidden = !on; $('moreBtn').setAttribute('aria-expanded', on); if (on) renderBeats(); }
 $('moreBtn').addEventListener('click', () => showPanel($('beatPanel').hidden));
+$('doneBtn').addEventListener('click', () => { document.activeElement && document.activeElement.blur(); showPanel(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('beatPanel').hidden) showPanel(false); });
 async function renderBeats() {
   const list = ((await all('beats')) || []).sort((a, b) => b.added - a.added);
   $('beatList').innerHTML = list.map(b => `<button data-id="${esc(b.id)}" class="${S.beat && S.beat.id === b.id ? 'cur' : ''}">${esc(b.name)}</button>`).join('');
